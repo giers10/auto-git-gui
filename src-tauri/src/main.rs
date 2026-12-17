@@ -33,6 +33,9 @@ use tempfile::NamedTempFile;
 use tempfile::TempDir;
 use wait_timeout::ChildExt;
 
+#[cfg(unix)]
+mod headless;
+
 type CommandResult<T> = Result<T, String>;
 
 const VALID_THEMES: &[&str] = &["sky", "default", "grey"];
@@ -5003,6 +5006,15 @@ fn set_gitea_token(state: tauri::State<'_, AppState>, token: String) -> CommandR
 }
 
 fn main() {
+    #[cfg(unix)]
+    if let Some(result) = headless::dispatch() {
+        if let Err(message) = result {
+            eprintln!("{}", json!({"error":message}));
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let path = store_path();
     let store = load_store(&path);
     let state = AppState {
