@@ -8,6 +8,35 @@ Auto-Git is a unique and interactive desktop application designed to help you ma
 
 ---
 
+## Headless sessions for coding agents on Mac
+
+Double-click **Install Agent.command** to install or update `~/.local/bin/auto-git-agent`. Building requires Git, Node, Rust 1.89 or later and the macOS build tools. The installer leaves the desktop app and its saved folders alone.
+
+Run one foreground watcher for the duration of a task. Use a project with an existing first commit. This example watches two paths in the current repository.
+
+```sh
+ag="$HOME/.local/bin/auto-git-agent"
+repo="$(git rev-parse --show-toplevel)"
+"$ag" status "$repo"
+"$ag" watch "$repo" --only src --only tests --message "Add filename filters"
+```
+
+Wait for the JSON event with state `watching` before editing. The agent can keep the foreground process in a command session and use a separate shell in the same thread for the following commands.
+
+```sh
+~/.local/bin/auto-git-agent status "$PWD"
+~/.local/bin/auto-git-agent flush "$PWD"
+~/.local/bin/auto-git-agent stop "$PWD"
+```
+
+Run these commands at the repository root. `flush` saves eligible edits immediately. `stop` performs a final flush and exits. Check the exit status and `git status` for any remaining changes. Without a stop request, the watch expires after ten minutes without an automatic commit. Use `--idle SECONDS` from 1 through 3600 to change that timeout.
+
+- Repeat `--only` for individual files or directories relative to the repo root. Omitting it includes eligible changes throughout this repo. Changes from any editor within scope can be committed. Files dirty at startup stay excluded for the session. Keep local secrets and generated data in .gitignore.
+- Auto-Git groups nearby writes and commits them locally. Pass `--message` to set the subject. Headless sessions have no tray, scheduled rewrites, Ollama requests, remote operations or persistent enrollment. Normal Git hooks still run and can modify a commit.
+- One session owns a worktree at a time. Controls use `AUTO_GIT_SESSION`, then `CODEX_THREAD_ID`, then `CODEX_SESSION_ID`. Other clients can set a stable `AUTO_GIT_SESSION` in both shells. Interactive shells share a default owner. A status reply with `owned: false` identifies another session.
+- The watcher respects existing desktop monitoring and pauses. A staged index, detached HEAD, conflicting operation, unexpected branch change or ambiguous move stops automatic commits. Review the error and the working tree before trying again.
+- The same entry point is available as `auto-git --headless` in new Unix builds. Run `cargo test --locked --manifest-path src-tauri/Cargo.toml` for the desktop and headless tests.
+
 ## Features
 
 - **Interactive Cat Mascot**: A cute cat character that provides feedback and assistance during Git operations.  
@@ -76,7 +105,7 @@ Download the latest release for your platform:
 
 ### Git safety behavior
 
-- Starting monitoring establishes a baseline; changes that already existed are left untouched.
+- Headless monitoring excludes files that were already dirty when the session started. Desktop monitoring can pick up existing changes.
 - Monitoring commits only paths reported by filesystem events. It never stages the whole repository.
 - Build output and dependency folders such as `node_modules`, `dist-tauri`, and `src-tauri/target` are always excluded.
 - Auto-Git refuses to commit when the index already contains staged work or when Git is rebasing, merging, resolving conflicts, or using a detached HEAD.
