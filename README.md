@@ -168,7 +168,7 @@ If you want to build Auto-Git yourself, follow these steps:
    ```  
    The development script prepares dependencies and the local stylesheet. To isolate test repos and sessions from your normal watch list, set an absolute `AUTO_GIT_DATA_DIR` for both the development process and its test CLI. Use disposable repos when testing automatic commits.
 
-5. Build the Tauri distributables (use `npm run dist -- --bundles app` for just the macOS app):  
+5. Build the Tauri distributables (use `npm run dist -- --bundles app` for just the macOS app):
    ```bash
    npm run dist
    ```  
