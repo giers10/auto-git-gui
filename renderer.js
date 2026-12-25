@@ -757,8 +757,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     // Diff-Buttons überprüfen
     contentList.querySelectorAll('.diff-btn').forEach(async btn => {
       const hash = btn.dataset.hash;
-      const diffText = await window.electronAPI.diffCommit(folderObj, hash);
-      if (!diffText.trim()) {
+      const diffText = await window.electronAPI.diffCommit(folderObj, hash).catch(() => null);
+      if (!diffText?.trim()) {
         btn.disabled = true;
         btn.classList.add('disabled');
       }

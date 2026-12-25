@@ -50,7 +50,7 @@ window.createAgentSessions = function (onPromoted) {
     const label = make('span', 'agent-link-text');
     label.append(make('strong', '', project(s)));
     const detail = active(s) ? count(s.commits, 'commit') + (s.commits ? ' · ' + s.head.slice(0, 7) : '')
-      : stamp(s.updatedAt) + ' · ' + count(s.commits, 'commit');
+      : (date(s.updatedAt) === date(Date.now()) ? time(s.updatedAt) : date(s.updatedAt)) + ' · ' + count(s.commits, 'commit');
     label.append(make('span', '', detail));
     link.append(make('span', 'agent-dot'), label);
     link.title = [s.repo, s.summary, states[s.state]].join('\n');
@@ -117,9 +117,18 @@ window.createAgentSessions = function (onPromoted) {
     const row = make('details', 'agent-commit');
     const header = make('summary');
     const label = make('span', 'agent-message');
-    label.append(make('strong', '', commit.message));
-    if (index === 0 && s.commits && s.latestPaths.length) {
-      label.append(make('span', 'agent-files', s.latestPaths.join('  ·  ')));
+    const paths = commit.paths || [];
+    const repeated = index < s.commits && (commit.message === s.summary || commit.message === 'auto-git:');
+    if (repeated && paths.length) {
+      label.append(make('strong', '', paths[0]));
+      if (paths.length > 1) {
+        const extra = commit.fileCount > paths.length ? '  + ' + (commit.fileCount - paths.length) + ' more' : '';
+        label.append(make('span', 'agent-files', paths.slice(1).join('  ·  ') + extra));
+      }
+      label.title = commit.message;
+    } else {
+      label.append(make('strong', '', commit.message));
+      if (index < s.commits && paths.length) label.append(make('span', 'agent-files', paths.join('  ·  ')));
     }
     const hash = make('code', index < s.commits ? 'agent-hash' : '', commit.hash.slice(0, 7));
     hash.title = commit.hash;
@@ -195,7 +204,7 @@ window.createAgentSessions = function (onPromoted) {
     const stats = el('agentStats');
     stats.replaceChildren(make('strong', '', count(s.commits, 'automatic commit')));
     if (s.commits) stats.append(make('span', '', 'Latest'), make('code', '', s.head.slice(0, 7)));
-    if (!active(s)) stats.append(make('span', '', 'Ended ' + time(s.updatedAt)));
+    if (!active(s)) stats.append(make('span', '', (s.state === 'interrupted' ? 'Last seen ' : 'Ended ') + time(s.updatedAt)));
     const scope = s.only.length ? count(s.only.length, 'watched path') : 'All eligible files';
     el('agentPathsLabel').textContent = scope + (s.preexisting ? ' · ' + s.preexisting + ' already changed and excluded' : '');
     el('agentPaths').replaceChildren(...(s.only.length ? s.only : ['Entire worktree']).map(p => make('code', '', p)));

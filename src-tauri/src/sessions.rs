@@ -245,41 +245,58 @@ pub fn find(id: &str) -> CommandResult<Record> {
 // cannot silently change what a previous session is showing.
 pub fn history(id: &str, skip: usize) -> CommandResult<Value> {
     let r = find(id)?;
+    history_at(&r.repo, &r.head, skip)
+}
+
+fn history_at(repo: &str, head: &str, skip: usize) -> CommandResult<Value> {
     let raw = run_git(
-        &r.repo,
+        repo,
         &[
             "log",
             "--first-parent",
             "--no-show-signature",
+            "--no-color",
+            "--no-renames",
+            "--name-only",
+            "--no-ext-diff",
+            "--no-textconv",
             &format!("--skip={skip}"),
             &format!("--max-count={}", PAGE + 1),
-            "--format=%H%x1f%aI%x1f%s",
-            &r.head,
+            "--format=%x00%H%x1f%aI%x1f%s",
+            head,
             "--",
         ],
     )?;
-    let commits: Vec<_> = raw
-        .lines()
+    let mut entries = raw.split('\0').skip(1);
+    let commits: Vec<_> = entries
+        .by_ref()
         .take(PAGE)
-        .filter_map(|line| {
-            let mut parts = line.splitn(3, '\x1f');
+        .filter_map(|entry| {
+            let mut lines = entry.lines();
+            let mut parts = lines.next()?.splitn(3, '\x1f');
             let hash = parts.next()?;
             let date = parts.next()?;
-            Some(json!({"hash":hash, "date":date, "message":parts.next().unwrap_or("")}))
+            let files: Vec<_> = lines.filter(|line| !line.is_empty()).collect();
+            Some(json!({
+                "hash":hash, "date":date, "message":parts.next().unwrap_or(""),
+                "paths":files.iter().take(3).collect::<Vec<_>>(), "fileCount":files.len()
+            }))
         })
         .collect();
-    Ok(json!({"commits": commits, "more": raw.lines().count() > PAGE}))
+    Ok(json!({"commits": commits, "more": entries.next().is_some()}))
 }
 
 pub fn diff(id: &str, hash: &str) -> CommandResult<String> {
     let r = find(id)?;
-    if !valid_hash(hash)
-        || run_git(&r.repo, &["merge-base", "--is-ancestor", hash, &r.head]).is_err()
-    {
+    diff_at(&r.repo, &r.head, hash)
+}
+
+fn diff_at(repo: &str, head: &str, hash: &str) -> CommandResult<String> {
+    if !valid_hash(hash) || run_git(repo, &["merge-base", "--is-ancestor", hash, head]).is_err() {
         return Err("This commit is outside the session history.".into());
     }
     let raw = run_git(
-        &r.repo,
+        repo,
         &[
             "show",
             "--format=",
@@ -353,5 +370,37 @@ mod tests {
         assert_eq!(all[1].id, "25");
         assert_eq!(all.last().unwrap().id, "6");
         assert!(root.join("unrelated.json").exists());
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    #[test]
+    fn activity_history_stays_at_the_session_head_and_limits_the_diff() {
+        let root = TempDir::new().unwrap();
+        let repo = root.path().to_str().unwrap();
+        let git = |args: &[&str]| run_git(repo, args).unwrap();
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "test@example.test"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "commit.gpgSign", "false"]);
+        fs::write(root.path().join("two words"), "first").unwrap();
+        git(&["add", "two words"]);
+        git(&["commit", "-qm", "Original <file>"]);
+        let first = git(&["rev-parse", "HEAD"]);
+        fs::write(root.path().join("two words"), "next").unwrap();
+        git(&["commit", "-qam", "Later"]);
+        let later = git(&["rev-parse", "HEAD"]);
+        let data = history_at(repo, first.trim(), 0).unwrap();
+        assert_eq!(data["commits"].as_array().unwrap().len(), 1);
+        assert_eq!(data["commits"][0]["paths"][0], "two words");
+        assert_eq!(data["commits"][0]["message"], "Original <file>");
+        assert_eq!(data["more"], false);
+        assert!(diff_at(repo, first.trim(), first.trim())
+            .unwrap()
+            .contains("+first"));
+        assert!(diff_at(repo, first.trim(), later.trim()).is_err());
+        assert!(diff_at(repo, first.trim(), "--all").is_err());
     }
 }
