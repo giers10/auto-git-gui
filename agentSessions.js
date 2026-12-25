@@ -1,6 +1,6 @@
 // This view has its own selection. Browsing a session never selects, adds,
 // resumes or rewrites a repository in the regular desktop view.
-window.createAgentSessions = function (onPromoted) {
+window.createAgentSessions = function (renderFolders) {
   const api = window.electronAPI;
   const el = id => document.getElementById(id);
   const active = s => s.state === 'watching';
@@ -35,11 +35,15 @@ window.createAgentSessions = function (onPromoted) {
     document.body.classList.remove('viewing-agent');
     document.querySelectorAll('.agent-link[aria-current]').forEach(btn => btn.removeAttribute('aria-current'));
   }
-  el('leaveAgent').onclick = close;
+  function returnToFolders() {
+    close();
+    renderFolders().catch(error => alert(String(error)));
+  }
+  el('leaveAgent').onclick = returnToFolders;
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && selected) {
       if (confirming) cancel.click();
-      else close();
+      else returnToFolders();
     }
   });
 
@@ -99,7 +103,7 @@ window.createAgentSessions = function (onPromoted) {
     try {
       await api.monitorAgentFolder(id);
       if (id === selected?.id) close();
-      await onPromoted();
+      await renderFolders();
       await refresh();
     } catch (error) {
       if (id === selected?.id) {
@@ -115,6 +119,7 @@ window.createAgentSessions = function (onPromoted) {
 
   function commitRow(commit, index, s) {
     const row = make('details', 'agent-commit');
+    row.dataset.hash = commit.hash;
     const header = make('summary');
     const label = make('span', 'agent-message');
     const paths = commit.paths || [];
@@ -155,12 +160,14 @@ window.createAgentSessions = function (onPromoted) {
     return row;
   }
 
-  async function history(reset) {
+  async function history(reset, preserve = false) {
     const token = ++pageToken;
     const s = selected;
+    const expanded = new Map();
+    if (preserve) log.querySelectorAll('details[open]').forEach(row => expanded.set(row.dataset.hash, row));
     if (reset) {
       offset = 0;
-      log.replaceChildren(make('p', 'agent-muted', 'Loading history…'));
+      if (!preserve) log.replaceChildren(make('p', 'agent-muted', 'Loading history…'));
     }
     older.hidden = true;
     try {
@@ -169,7 +176,8 @@ window.createAgentSessions = function (onPromoted) {
       if (reset) log.replaceChildren();
       result.commits.forEach(commit => {
         if (offset === s.commits) log.append(make('div', 'agent-before', 'Before this session'));
-        log.append(commitRow(commit, offset++, s));
+        log.append(expanded.get(commit.hash) || commitRow(commit, offset, s));
+        offset++;
       });
       older.hidden = !result.more;
     } catch (error) {
@@ -209,7 +217,7 @@ window.createAgentSessions = function (onPromoted) {
     el('agentPathsLabel').textContent = scope + (s.preexisting ? ' · ' + s.preexisting + ' already changed and excluded' : '');
     el('agentPaths').replaceChildren(...(s.only.length ? s.only : ['Entire worktree']).map(p => make('code', '', p)));
     renderFooter();
-    if (reload) history(true);
+    if (reload) history(true, !changed);
   }
 
   async function refresh(initial = false, noFolder = false) {
@@ -228,7 +236,7 @@ window.createAgentSessions = function (onPromoted) {
       if (selected) {
         const updated = sessions.find(r => r.id === selected.id);
         if (updated) select(updated);
-        else close();
+        else returnToFolders();
       } else if (initial && sessions.length && (active(sessions[0]) || noFolder)) {
         select(sessions[0]);
       }

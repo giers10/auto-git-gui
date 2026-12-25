@@ -10,6 +10,18 @@ Auto-Git is a unique and interactive desktop application designed to help you ma
 
 ## Headless sessions for coding agents on Mac
 
+### See agent activity in the desktop app
+
+Open **Auto-Git → Agent sessions** to see running watches. Select a worktree to see its task, watched paths, automatic commit count and latest hash. Expand a commit to read its diff. The history starts at the last commit seen by this session. Earlier commits appear under **Before this session**.
+
+**Recent sessions** keeps the last 20 ended sessions on this Mac, including idle timeouts and interruptions. The summaries, paths, times and Git hashes are stored separately from settings in `~/Library/Application Support/Auto-Git/agent-sessions`. Diffs are read from the local repo when opened. From a terminal, `~/.local/bin/auto-git-agent list` shows the same activity, even with the GUI closed.
+
+Watching a project from an agent leaves **Monitored Folders** unchanged. To keep watching a clean, unsaved project after the agent finishes, select it under **Recent sessions**, click **Monitor folder…** and confirm **Start monitoring**. Desktop monitoring applies to the whole folder and uses normal desktop settings. Previously paused folders stay paused.
+
+Only one watcher can own a Git worktree. If the desktop opens during an agent watch of an already enabled folder, it waits for the agent to finish, then watches future writes. It leaves out-of-scope edits alone during that handoff. If the desktop already owns a folder, the CLI reports `desktop`. Leave Git writes to that desktop watcher.
+
+### Run a headless session
+
 Double-click **Install Agent.command** to install or update `~/.local/bin/auto-git-agent`. Building requires Git, Node, Rust 1.89 or later and the macOS build tools. The installer leaves the desktop app and its saved folders alone.
 
 Run one foreground watcher for the duration of a task. Use a project with an existing first commit. This example watches two paths in the current repository.
@@ -148,13 +160,15 @@ If you want to build Auto-Git yourself, follow these steps:
 2. Install Node.js, npm, Rust, and the Tauri prerequisites for your operating system.  
 3. Open a terminal, navigate into the project folder, and run:  
    ```bash
-   npm install
+   npm ci
    ```  
 4. Run the app in development mode:  
    ```bash
-   npm start
+   ./run.sh
    ```  
-5. Build the Tauri distributables:  
+   The development script prepares dependencies and the local stylesheet. To isolate test repos and sessions from your normal watch list, set an absolute `AUTO_GIT_DATA_DIR` for both the development process and its test CLI. Use disposable repos when testing automatic commits.
+
+5. Build the Tauri distributables (use `npm run dist -- --bundles app` for just the macOS app):  
    ```bash
    npm run dist
    ```  

@@ -944,9 +944,9 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   await renderSidebar();
   const initial = await window.electronAPI.getSelected();
-  if (initial) await renderContent(initial);
-  else titleEl.textContent = 'No folder selected';
+  titleEl.textContent = 'No folder selected';
   await sessions.start(!initial);
+  if (!sessions.isOpen() && initial) await renderContent(initial);
 
   addBtn.addEventListener('click', async () => {
     try {
@@ -967,7 +967,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (!obj) return;
 
     const selected = await window.electronAPI.getSelected();
-    if (sessions.isOpen() && selected?.path !== obj.path) return;
+    if (sessions.isOpen()) return;
     if (!selected || selected.path !== obj.path) {
       await window.electronAPI.setSelected(obj);
       await renderSidebar();

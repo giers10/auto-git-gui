@@ -264,6 +264,8 @@ fn history_at(repo: &str, head: &str, skip: usize) -> CommandResult<Value> {
     let raw = run_git(
         repo,
         &[
+            "-c",
+            "core.quotepath=false",
             "log",
             "--first-parent",
             "--no-show-signature",
