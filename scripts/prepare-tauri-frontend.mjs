@@ -8,7 +8,7 @@ const out = path.join(root, 'dist-tauri');
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 
-for (const file of ['index.html', 'settings.html', 'renderer.js', 'animeCat.js', 'tauriBridge.js']) {
+for (const file of ['index.html', 'settings.html', 'renderer.js', 'animeCat.js', 'tauriBridge.js', 'agentSessions.js', 'agentSessions.css']) {
   await cp(path.join(root, file), path.join(out, file));
 }
 

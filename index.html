@@ -213,14 +213,26 @@
       pointer-events: none;
       z-index: 10;
     }
-  } 
   </style>
+  <link rel="stylesheet" href="agentSessions.css" />
 </head>
 <body class="flex h-screen bg-white">
 
   <!-- Sidebar -->
   <aside class="w-64 border-r flex flex-col sidebar"
          style="background: var(--bg-sidebar); border-color: var(--border)">
+    <nav id="agentNav" aria-label="Agent sessions" hidden>
+      <div class="agent-nav-title">
+        <h2>Agent sessions</h2>
+        <span id="agentCount" aria-live="polite"></span>
+      </div>
+      <div id="agentList"></div>
+      <details id="agentRecent">
+        <summary>Recent sessions <span id="recentCount"></span></summary>
+        <div id="recentList"></div>
+      </details>
+      <p id="agentProblem" role="status" hidden></p>
+    </nav>
     <h2 class="px-4 py-3 text-lg font-semibold"
         style="color: var(--accent)">
       Monitored Folders
@@ -243,6 +255,34 @@
 
   <!-- Main panel: wieder p-4 wie gehabt -->
   <main class="relative flex flex-col flex-1" style="background: var(--bg-main)">
+
+    <section id="agentView" aria-label="Agent activity" hidden>
+      <div class="agent-top">
+        <div>
+          <div class="agent-kicker" id="agentStatus"></div>
+          <h1 id="agentName"></h1>
+        </div>
+        <button id="leaveAgent" type="button" aria-label="Close session details" title="Close session details">×</button>
+      </div>
+      <p id="agentPath"></p>
+      <p id="agentTask"></p>
+      <div id="agentStats"></div>
+      <details id="agentScope">
+        <summary id="agentPathsLabel"></summary>
+        <div id="agentPaths"></div>
+      </details>
+      <div class="agent-history-heading">
+        <h2>Commit history</h2>
+        <span id="agentHistoryNote">Read only</span>
+      </div>
+      <div id="agentLog"></div>
+      <button id="olderAgentCommits" class="agent-secondary" hidden>Load earlier commits</button>
+    </section>
+    <div id="agentFooter" hidden>
+      <span id="agentNote"></span>
+      <button id="cancelMonitor" class="agent-secondary" hidden>Cancel</button>
+      <button id="agentMonitor" hidden>Monitor folder…</button>
+    </div>
 
     <!-- Content-Area -->
     <div class="flex-1 p-4 overflow-y-auto content-area">
@@ -369,6 +409,7 @@
       </form>
     </div>
 
+    <script src="agentSessions.js"></script>
     <script src="renderer.js"></script>
     <script src="animeCat.js"></script>
     <script type="module">

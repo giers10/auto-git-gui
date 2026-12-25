@@ -80,6 +80,10 @@
   };
 
   window.electronAPI = {
+    agentSessions: () => invoke('agent_sessions'),
+    agentHistory: (id, skip) => invoke('agent_history', { id, skip }),
+    agentDiff: (id, hash) => invoke('agent_diff', { id, hash }),
+    monitorAgentFolder: id => invoke('monitor_agent_folder', { id }),
     getFolders: () => invoke('get_folders'),
     addFolder: () => invoke('add_folder'),
     removeFolder: folderObj => invoke('remove_folder', { folderObj }),

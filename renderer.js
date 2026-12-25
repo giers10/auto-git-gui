@@ -27,6 +27,12 @@ window.addEventListener('DOMContentLoaded', async () => {
   contentList.parentElement.insertBefore(paginationEl, contentList);
 
 
+  const sessions = window.createAgentSessions(async () => {
+    await renderSidebar();
+    const selected = await window.electronAPI.getSelected();
+    if (selected) await renderContent(selected);
+  });
+
   let lastFolderPath = null;
   let lastPage = null;
 
@@ -192,7 +198,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (!files.length) return;
     for (let f of files) {
       if (f.type === "") {
-        await window.electronAPI.addFolderByPath(f.path);
+        try { await window.electronAPI.addFolderByPath(f.path); sessions.close(); } catch (err) { alert(String(err)); continue; }
         await renderSidebar();
         const sel = await window.electronAPI.getSelected();
         if (sel) await renderContent(sel);
@@ -202,7 +208,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   window.addEventListener('tauri-folder-drop', async e => {
     const paths = Array.isArray(e.detail) ? e.detail : [];
     for (const folderPath of paths) {
-      await window.electronAPI.addFolderByPath(folderPath);
+      try { await window.electronAPI.addFolderByPath(folderPath); sessions.close(); } catch (err) { alert(String(err)); }
     }
     if (paths.length) {
       await renderSidebar();
@@ -276,6 +282,12 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  function escapeText(text) {
+    const span = document.createElement('span');
+    span.textContent = text;
+    return span.innerHTML.replace(/"/g, '&quot;');
+  }
+
   function basename(fullPath) {
     return fullPath.replace(/.*[\\/]/, '');
   }
@@ -308,7 +320,7 @@ window.addEventListener('DOMContentLoaded', async () => {
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                   d="M3 7a2 2 0 012-2h4l2 2h6a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V7"/>
           </svg>
-          <span class="truncate text-sm font-medium">${basename(folder)}</span>
+          <span class="truncate text-sm font-medium">${escapeText(basename(folder))}</span>
         </div>
         <div class="flex items-center space-x-2">
           ${
@@ -342,6 +354,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       li.addEventListener('click', async e => {
         if (e.target.closest('.pause-play-btn, .remove-btn')) return;
 
+        sessions.close();
         if (folderObj.needsRelocation) {
           const paths = await window.electronAPI.pickFolder();
           const newPath = paths && paths[0];
@@ -579,11 +592,11 @@ window.addEventListener('DOMContentLoaded', async () => {
       const pointer = isLast ? '└── ' : '├── ';
       const thisRelPath = relPath === '.' ? node.name : relPath + '/' + node.name;
       if (node.type === 'dir') {
-        result += `<span class="tree-dir" data-path="${thisRelPath}" data-type="dir">${indent}${pointer}${node.name}/</span>\n`;
+        result += `<span class="tree-dir" data-path="${escapeText(thisRelPath)}" data-type="dir">${indent}${pointer}${escapeText(node.name)}/</span>\n`;
         const newIndent = indent + (isLast ? '    ' : '│   ');
         result += renderFolderTreeAscii(node.children, '', newIndent, thisRelPath);
       } else {
-        result += `<span class="tree-file" data-path="${thisRelPath}" data-type="file">${indent}${pointer}${node.name}</span>\n`;
+        result += `<span class="tree-file" data-path="${escapeText(thisRelPath)}" data-type="file">${indent}${pointer}${escapeText(node.name)}</span>\n`;
       }
     });
     return result;
@@ -663,7 +676,7 @@ window.addEventListener('DOMContentLoaded', async () => {
             <span>${c.hash}</span>
             <span>${new Date(c.date).toLocaleString()}</span>
           </div>
-          <div class="text-gray-800 mb-2">${c.message}</div>
+          <div class="text-gray-800 mb-2">${escapeText(c.message)}</div>
           <div class="flex flex-wrap gap-2 mb-2">
             <button class="diff-btn flex items-center px-2 py-1 text-xs border rounded hover:bg-gray-100" data-hash="${c.hash}">
               <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1 rotate" viewBox="0 0 24 24"
@@ -932,9 +945,17 @@ window.addEventListener('DOMContentLoaded', async () => {
   await renderSidebar();
   const initial = await window.electronAPI.getSelected();
   if (initial) await renderContent(initial);
+  else titleEl.textContent = 'No folder selected';
+  await sessions.start(!initial);
 
   addBtn.addEventListener('click', async () => {
-    await window.electronAPI.addFolder();
+    try {
+      await window.electronAPI.addFolder();
+      sessions.close();
+    } catch (error) {
+      alert(String(error));
+      return;
+    }
     await renderSidebar();
     const sel = await window.electronAPI.getSelected();
     if (sel) await renderContent(sel);
@@ -946,6 +967,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (!obj) return;
 
     const selected = await window.electronAPI.getSelected();
+    if (sessions.isOpen() && selected?.path !== obj.path) return;
     if (!selected || selected.path !== obj.path) {
       await window.electronAPI.setSelected(obj);
       await renderSidebar();
@@ -1020,7 +1042,13 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
 
   window.electronAPI.onTrayAddFolder(async () => {
-    await window.electronAPI.addFolder();
+    try {
+      await window.electronAPI.addFolder();
+      sessions.close();
+    } catch (error) {
+      alert(String(error));
+      return;
+    }
     await renderSidebar();
     const sel = await window.electronAPI.getSelected();
     if (sel) await renderContent(sel);
