@@ -137,14 +137,19 @@ window.createAgentSessions = function (renderFolders) {
     }
     const hash = make('code', index < s.commits ? 'agent-hash' : '', commit.hash.slice(0, 7));
     hash.title = commit.hash;
-    const when = make('time', '', date(commit.date) === date(s.startedAt) ? time(commit.date) : date(commit.date));
-    when.title = new Date(commit.date).toLocaleString();
+    const when = make('time', '', commit.date
+      ? (date(commit.date) === date(s.startedAt) ? time(commit.date) : date(commit.date)) : 'Latest');
+    if (commit.date) when.title = new Date(commit.date).toLocaleString();
     header.append(hash, label, when);
     const pre = make('pre', 'agent-diff');
     row.append(header, pre);
     row.ontoggle = async () => {
-      if (!row.open || pre.hasChildNodes()) return;
+      if (!row.open || (pre.hasChildNodes() && !pre.dataset.failed)) return;
+      delete pre.dataset.failed;
       pre.textContent = 'Loading changes…';
+      const waiting = setTimeout(() => {
+        pre.textContent = 'Waiting for Git. Check for a macOS folder access prompt.';
+      }, 2000);
       try {
         const diff = await api.agentDiff(s.id, commit.hash);
         const fragment = document.createDocumentFragment();
@@ -155,36 +160,61 @@ window.createAgentSessions = function (renderFolders) {
         pre.replaceChildren(fragment);
       } catch (error) {
         pre.textContent = String(error);
+        pre.dataset.failed = 'true';
+      } finally {
+        clearTimeout(waiting);
       }
     };
     return row;
   }
 
-  async function history(reset, preserve = false) {
-    const token = ++pageToken;
-    const s = selected;
+  // Session discovery never needs to open the repo. In particular, displaying
+  // a watch must not prompt for access to a protected folder on app launch.
+  function showActivity(s, preserve) {
+    pageToken++;
     const expanded = new Map();
     if (preserve) log.querySelectorAll('details[open]').forEach(row => expanded.set(row.dataset.hash, row));
-    if (reset) {
-      offset = 0;
-      if (!preserve) log.replaceChildren(make('p', 'agent-muted', 'Loading history…'));
-    }
-    older.hidden = true;
+    const entries = s.agentCommits?.length ? s.agentCommits : s.commits ? [{
+      hash: s.head, paths: s.latestPaths.slice(0, 3), fileCount: s.latestPaths.length
+    }] : [];
+    log.replaceChildren(...entries.map((entry, i) => expanded.get(entry.hash)
+      || commitRow({ ...entry, message: s.summary }, i, s)));
+    if (!entries.length) log.append(make('p', 'agent-muted', active(s)
+      ? 'Waiting for the first automatic commit.' : 'No automatic commits in this session.'));
+    offset = entries.length;
+    older.hidden = false;
+    older.disabled = false;
+    older.textContent = offset < s.commits ? 'Load earlier commits' : 'Browse prior history';
+  }
+
+  older.onclick = async () => {
+    const token = ++pageToken;
+    const s = selected;
+    older.disabled = true;
+    older.textContent = 'Opening repository…';
+    log.querySelector('.agent-warning')?.remove();
+    const waiting = setTimeout(() => {
+      if (token === pageToken) older.textContent = 'Waiting for Git. Check for a macOS folder access prompt.';
+    }, 2000);
     try {
       const result = await api.agentHistory(s.id, offset);
       if (token !== pageToken) return;
-      if (reset) log.replaceChildren();
       result.commits.forEach(commit => {
         if (offset === s.commits) log.append(make('div', 'agent-before', 'Before this session'));
-        log.append(expanded.get(commit.hash) || commitRow(commit, offset, s));
-        offset++;
+        log.append(commitRow(commit, offset++, s));
       });
       older.hidden = !result.more;
+      older.textContent = 'Load earlier commits';
     } catch (error) {
-      if (token === pageToken) log.replaceChildren(make('p', 'agent-warning', String(error)));
+      if (token === pageToken) {
+        log.append(make('p', 'agent-warning', String(error)));
+        older.textContent = 'Retry history';
+      }
+    } finally {
+      clearTimeout(waiting);
+      if (token === pageToken) older.disabled = false;
     }
-  }
-  older.onclick = () => history(false);
+  };
 
   function select(s) {
     const changed = selected?.id !== s.id;
@@ -217,7 +247,7 @@ window.createAgentSessions = function (renderFolders) {
     el('agentPathsLabel').textContent = scope + (s.preexisting ? ' · ' + s.preexisting + ' already changed and excluded' : '');
     el('agentPaths').replaceChildren(...(s.only.length ? s.only : ['Entire worktree']).map(p => make('code', '', p)));
     renderFooter();
-    if (reload) history(true, !changed);
+    if (reload) showActivity(s, !changed);
   }
 
   async function refresh(initial = false, noFolder = false) {
