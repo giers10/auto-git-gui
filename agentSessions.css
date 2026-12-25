@@ -1,0 +1,116 @@
+/* Agent activity shares the folder sidebar and the three desktop themes. */
+.sidebar { flex-shrink: 0; min-height: 0; }
+main { min-width: 0; }
+.viewing-agent .content-area, .viewing-agent .interaction-bar, .viewing-agent #catSlot { display: none; }
+.viewing-agent aside #folderList li.selected:not(:hover) { background: transparent; }
+#agentNav, #agentView, #agentFooter {
+  --ink: #23232a;
+  --muted: #656572;
+  --rule: #e7e5ea;
+  --positive: #127351;
+  --surface: #fff;
+  --tint: #f7f7f9;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+#agentNav {
+  flex: 0 1 auto;
+  max-height: 46vh;
+  overflow: auto;
+  border-bottom: 1px solid var(--border);
+  color: var(--accent);
+  padding: 10px 8px;
+}
+#agentNav button:focus-visible, #agentView :focus-visible, #agentFooter button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.agent-nav-title, .agent-top, .agent-history-heading, .agent-kicker, .agent-link,
+#agentFooter:not([hidden]), #agentStats { display: flex; align-items: center; gap: 8px; }
+.agent-nav-title, .agent-top, .agent-history-heading { justify-content: space-between; }
+.agent-nav-title { margin: 0 8px 6px; }
+.agent-nav-title h2 { font-size: 17px; font-weight: 600; }
+#agentCount { font-weight: 600; font-size: 11px; }
+#agentCount.has-live { color: #0c6146; }
+.agent-link {
+  width: 100%; text-align: left; padding: 7px 10px; border-radius: 7px;
+  gap: 11px; transition: background-color .15s;
+}
+.agent-link:hover, #agentRecent > summary:hover { background: #ffffff70; }
+.agent-link[aria-current] { background: var(--surface); box-shadow: 0 1px 3px #0001; }
+.agent-dot {
+  flex: none; border-radius: 50%; width: 7px; height: 7px; background: #94949f;
+}
+[data-state="watching"] .agent-dot { background: #159666; box-shadow: 0 0 0 3px #1596661a; }
+[data-state="failed"] .agent-dot, [data-state="interrupted"] .agent-dot { background: #c0721d; }
+.agent-link-text { min-width: 0; }
+.agent-link-text > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-link-text strong { font-weight: 600; font-size: 14px; }
+.agent-link-text span, #agentRecent > summary { font-size: 12px; }
+.agent-link-text span { color: var(--ink); opacity: .76; font-variant-numeric: tabular-nums; }
+#agentRecent > summary { cursor: pointer; margin-top: 4px; padding: 5px 8px; border-radius: 6px; font-weight: 600; }
+#recentCount { float: right; }
+#agentProblem { padding: 6px; overflow-wrap: anywhere; }
+#agentView {
+  background: var(--surface);
+  min-height: 0; flex: 1; overflow: auto; overflow-wrap: anywhere;
+  padding: 22px clamp(18px, 3vw, 36px);
+}
+.agent-top { align-items: flex-start; }
+.agent-kicker { color: var(--muted); font-size: 12px; }
+.agent-kicker strong { color: var(--ink); font-weight: 600; }
+.agent-kicker[data-state="watching"] strong { color: var(--positive); }
+.agent-kicker > span:last-child { padding-left: 9px; border-left: 1px solid var(--rule); }
+#leaveAgent { flex: none; color: var(--muted); border-radius: 7px; width: 28px; height: 28px; font-size: 21px; line-height: 1; }
+#leaveAgent:hover, .agent-commit > summary:hover { background: var(--tint); }
+#agentName { margin: 7px 0 2px; font-weight: 650; letter-spacing: -.025em; font-size: 24px; line-height: 1.22; }
+#agentPath, .agent-muted, #agentHistoryNote, #agentNote { color: var(--muted); font-size: 12px; }
+#agentPath, #agentView code, .agent-files, .agent-diff { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; }
+#agentTask { margin: 15px 0 12px; font-size: 15px; line-height: 1.48; }
+#agentStats { flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+#agentStats strong { font-weight: 600; color: var(--accent); }
+#agentStats span { border-left: 1px solid var(--rule); padding-left: 10px; }
+#agentStats code, #agentPaths code { border-radius: 4px; background: var(--tint); padding: 2px 6px; color: var(--ink); }
+#agentScope { margin: 12px 0 22px; }
+#agentPathsLabel { font-size: 12px; cursor: pointer; font-weight: 500; color: var(--accent); }
+#agentPaths { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+#agentPaths code { min-width: 0; max-width: 100%; }
+.agent-history-heading { margin-bottom: 5px; }
+.agent-history-heading h2 { font-size: 15px; font-weight: 650; }
+#agentHistoryNote { font-size: 11px; }
+.agent-commit { border-top: 1px solid var(--rule); }
+.agent-commit > summary {
+  display: grid; grid-template-columns: 9px auto minmax(0, 1fr) auto; gap: 11px;
+  align-items: baseline; list-style: none; cursor: pointer; padding: 11px 3px;
+}
+.agent-commit > summary::-webkit-details-marker { display: none; }
+.agent-commit > summary::before { content: ''; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(-45deg); }
+.agent-commit[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
+.agent-message strong { font-weight: 500; }
+.agent-message > * { display: block; }
+.agent-files, .agent-commit time, .agent-commit code { color: var(--muted); }
+.agent-files { margin-top: 3px; }
+.agent-commit code.agent-hash { color: var(--accent); font-weight: 600; }
+.agent-commit time { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agent-before { margin: 16px 0 7px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.agent-diff { max-height: 290px; overflow: auto; padding: 9px; background: var(--tint); border-radius: 6px; margin-bottom: 12px; white-space: pre-wrap; user-select: text; }
+#agentFooter {
+  background: var(--surface); border-top: 1px solid var(--rule);
+  min-height: 50px; padding: 10px clamp(18px, 3vw, 36px);
+}
+#agentNote { flex: 1; overflow-wrap: anywhere; max-height: 84px; overflow: auto; }
+#agentNote.agent-warning, .agent-warning { color: #9f1239; }
+#agentMonitor, .agent-secondary {
+  border-radius: 6px; font-size: 12px; padding: 6px 11px; font-weight: 500;
+  border: 1px solid var(--rule); background: var(--surface); color: var(--accent);
+}
+#agentMonitor { background: var(--accent); color: #fff; border-color: var(--accent); }
+#agentMonitor:hover, .agent-secondary:hover { filter: brightness(.94); }
+#olderAgentCommits { margin-top: 10px; }
+@media (max-width: 840px) {
+  #agentView { padding: 16px 18px; }
+  .sidebar { width: 230px; }
+  .agent-nav-title h2 { font-size: 16px; }
+  .interaction-bar button { padding-left: 8px; padding-right: 8px; font-size: 12px; }
+}
