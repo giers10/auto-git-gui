@@ -10,9 +10,20 @@ pub const BUSY: &str = "Another Auto-Git watcher owns this worktree. Wait for it
 
 // A desktop watcher and its own short-lived operations share one OS lock.
 // Agents (including pre-1.1 agents) already hold this lock throughout a watch.
-pub type Lease = Arc<fs::File>;
+#[derive(Debug)]
+pub struct DesktopLock(fs::File);
+
+impl Drop for DesktopLock {
+    fn drop(&mut self) {
+        // Release immediately, including when a concurrently spawned child still
+        // has a copy of the descriptor between fork and exec.
+        let _ = self.0.unlock();
+    }
+}
+
+pub type Lease = Arc<DesktopLock>;
 pub fn desktop_lease(root: &str) -> CommandResult<Lease> {
-    static LEASES: LazyLock<Mutex<HashMap<PathBuf, Weak<fs::File>>>> =
+    static LEASES: LazyLock<Mutex<HashMap<PathBuf, Weak<DesktopLock>>>> =
         LazyLock::new(Mutex::default);
     let dot = Path::new(root).join(".git");
     let dir = if dot.is_dir() {
@@ -41,7 +52,7 @@ pub fn desktop_lease(root: &str) -> CommandResult<Lease> {
         Err(fs::TryLockError::WouldBlock) => return Err(BUSY.into()),
         Err(fs::TryLockError::Error(e)) => return Err(e.to_string()),
     }
-    let file = Arc::new(file);
+    let file = Arc::new(DesktopLock(file));
     leases.insert(key, Arc::downgrade(&file));
     Ok(file)
 }
@@ -89,8 +100,9 @@ fn load(dir: &Path) -> io::Result<Vec<Record>> {
             continue;
         }
         if entry.state == "watching" {
-            let alive = fs::File::open(path.with_extension("live"))
-                .is_ok_and(|file| matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)));
+            let alive = fs::File::open(path.with_extension("live")).is_ok_and(|file| {
+                matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock))
+            });
             if !alive {
                 // A normal stop publishes the final snapshot before releasing the lease.
                 // Re-read if it raced this lookup. A crash leaves an unlocked lease.
