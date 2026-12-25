@@ -344,6 +344,12 @@ fn live_and_recent_activity_tracks_only_agent_commits_without_enrolling() {
     assert_eq!(recent[0]["state"], "stopped");
     assert_eq!(recent[0]["commits"], 2);
     assert_eq!(recent[0]["head"], stop["head"]);
+    let cached = recent[0]["agentCommits"].as_array().unwrap();
+    assert_eq!(cached.len(), 2);
+    assert_eq!(cached[0]["hash"], stop["head"]);
+    assert_eq!(cached[0]["paths"][0], "src/b");
+    assert_eq!(cached[1]["paths"][0], "src/a");
+    assert_eq!(cached[1]["hash"], during[0]["head"]);
     assert_eq!(recent[0]["id"], first[0]["id"]);
     assert_eq!(git(repo, &["status", "--short"]), " M before");
     assert!(!data.join("config.json").exists());

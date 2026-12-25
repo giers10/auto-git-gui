@@ -387,10 +387,7 @@ impl<'a> Session<'a> {
         self.expected.head = run_git(self.root, &["rev-parse", "HEAD"])?
             .trim()
             .to_owned();
-        self.activity.record.commits += 1;
-        self.activity.record.head.clone_from(&self.expected.head);
-        self.activity.record.latest_paths = staged.iter().map(|p| p.to_string()).collect();
-        self.activity.publish("watching");
+        self.activity.committed(&self.expected.head, &staged);
         println!(
             "{}",
             json!({"event":"commit","head":self.expected.head,"paths":staged})
@@ -443,6 +440,7 @@ impl<'a> Session<'a> {
 
     fn report(&self, state: &str) -> Value {
         let mut record = json!(self.activity.record);
+        record.as_object_mut().unwrap().remove("agentCommits");
         record["state"] = json!(state);
         record
     }

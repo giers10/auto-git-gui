@@ -12,7 +12,7 @@ Auto-Git is a unique and interactive desktop application designed to help you ma
 
 ### See agent activity in the desktop app
 
-Open **Auto-Git → Agent sessions** to see running watches. Select a worktree to see its task, watched paths, automatic commit count and latest hash. Expand a commit to read its diff. The history starts at the last commit seen by this session. Earlier commits appear under **Before this session**.
+Open **Auto-Git → Agent sessions** to see running watches. Select a worktree to see its task, watched paths, automatic commit count and latest hash. The agent saves a preview of its latest 20 commits, including hashes, times and up to three paths per commit. Browsing this preview works even with the worktree offline. Expand a commit to read its diff or load older commits on demand. These actions read the original repository and may prompt for macOS folder access. Earlier commits appear under **Before this session**.
 
 **Recent sessions** keeps the last 20 ended sessions on this Mac, including idle timeouts and interruptions. The summaries, paths, times and Git hashes are stored separately from settings in `~/Library/Application Support/Auto-Git/agent-sessions`. Diffs are read from the local repo when opened. From a terminal, `~/.local/bin/auto-git-agent list` shows the same activity, even with the GUI closed.
 

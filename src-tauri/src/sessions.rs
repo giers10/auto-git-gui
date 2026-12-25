@@ -57,6 +57,17 @@ pub fn desktop_lease(root: &str) -> CommandResult<Lease> {
     Ok(file)
 }
 
+// Keep the first page of activity available when the volume is offline or
+// a desktop app needs a separate macOS grant to open the worktree.
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityCommit {
+    hash: String,
+    date: i64,
+    paths: Vec<String>,
+    file_count: usize,
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
@@ -72,6 +83,8 @@ pub struct Record {
     pub commits: usize,
     pub head: String,
     pub latest_paths: Vec<String>,
+    #[serde(default)]
+    agent_commits: Vec<ActivityCommit>,
 }
 
 fn directory() -> PathBuf {
@@ -202,6 +215,7 @@ impl Publisher {
                 commits: 0,
                 head: head.into(),
                 latest_paths: Vec::new(),
+                agent_commits: vec![],
             },
         };
         publisher.save()?;
@@ -215,6 +229,24 @@ impl Publisher {
         tmp.flush()?;
         tmp.persist(&self.path)?;
         Ok(())
+    }
+
+    pub fn committed(&mut self, head: &str, paths: &[&str]) {
+        let r = &mut self.record;
+        r.commits += 1;
+        r.head = head.into();
+        r.latest_paths = paths.iter().map(|p| p.to_string()).collect();
+        r.agent_commits.insert(
+            0,
+            ActivityCommit {
+                hash: head.into(),
+                date: now_ms(),
+                paths: r.latest_paths.iter().take(3).cloned().collect(),
+                file_count: paths.len(),
+            },
+        );
+        r.agent_commits.truncate(PAGE);
+        self.publish("watching");
     }
 
     pub fn publish(&mut self, state: &str) {
@@ -370,6 +402,7 @@ mod tests {
                 commits: 0,
                 head: "a".repeat(40),
                 latest_paths: vec![],
+                agent_commits: vec![],
             };
             fs::write(
                 root.join(format!("{n}.json")),
