@@ -35,6 +35,7 @@ use wait_timeout::ChildExt;
 
 #[cfg(unix)]
 mod headless;
+mod sessions;
 
 type CommandResult<T> = Result<T, String>;
 
@@ -403,10 +404,16 @@ enum MenuAction {
     ContextGitignore { root: PathBuf, rel: String },
 }
 
+struct DesktopWatch {
+    _watcher: RecommendedWatcher,
+    _lease: sessions::Lease,
+}
+
 struct AppState {
     store: Mutex<StoreData>,
     store_path: PathBuf,
-    watchers: Mutex<HashMap<String, RecommendedWatcher>>,
+    watchers: Mutex<HashMap<String, DesktopWatch>>,
+    deferred: Mutex<HashSet<String>>,
     pending: Mutex<HashMap<String, PendingChanges>>,
     active: Mutex<HashSet<String>>,
     repo_operations: Mutex<HashMap<String, String>>,
@@ -418,6 +425,7 @@ struct AppState {
 struct RepoOperationGuard<'a> {
     state: &'a AppState,
     key: String,
+    _lease: Option<sessions::Lease>,
 }
 
 impl Drop for RepoOperationGuard<'_> {
@@ -441,6 +449,8 @@ fn begin_repo_operation<'a>(
     operation: &str,
 ) -> CommandResult<RepoOperationGuard<'a>> {
     let key = repo_key(repo_path);
+    let lease = is_git_repo_path(repo_path)
+        .then(|| sessions::desktop_lease(repo_path)).transpose()?;
     let mut operations = state.repo_operations.lock().map_err(|e| e.to_string())?;
     if let Some(active) = operations.get(&key) {
         return Err(format!(
@@ -449,7 +459,7 @@ fn begin_repo_operation<'a>(
     }
     operations.insert(key.clone(), operation.to_string());
     drop(operations);
-    Ok(RepoOperationGuard { state, key })
+    Ok(RepoOperationGuard { state, key, _lease: lease })
 }
 
 fn repo_is_busy(state: &AppState, repo_path: &str) -> bool {
@@ -515,6 +525,10 @@ fn debug(msg: impl AsRef<str>) {
 }
 
 fn store_path() -> PathBuf {
+    // Let integration tests and development builds use an isolated store.
+    if let Some(dir) = std::env::var_os("AUTO_GIT_DATA_DIR").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        return dir.join("config.json");
+    }
     let base = dirs::data_dir()
         .or_else(dirs::config_dir)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -2251,6 +2265,7 @@ fn start_monitoring_watcher(app: AppHandle, folder_path: String) -> CommandResul
     if !is_git_repo_path(&folder_path) {
         return Ok(());
     }
+    let lease = sessions::desktop_lease(&folder_path)?;
     if exceeds_file_limit(&folder_path, 20_000) {
         {
             let mut store = state.store.lock().map_err(|e| e.to_string())?;
@@ -2317,7 +2332,7 @@ fn start_monitoring_watcher(app: AppHandle, folder_path: String) -> CommandResul
         .watchers
         .lock()
         .map_err(|e| e.to_string())?
-        .insert(folder_path.clone(), watcher);
+        .insert(folder_path.clone(), DesktopWatch { _watcher: watcher, _lease: lease });
     debug(format!("[MONITOR] Watcher active for {folder_path}"));
     Ok(())
 }
@@ -2478,6 +2493,11 @@ fn add_folder_by_path_internal(
     new_folder: String,
 ) -> CommandResult<Vec<FolderObj>> {
     let is_repo = is_git_repo_path(&new_folder);
+    let key = repo_key(&new_folder);
+    let new_folder = state.store.lock().map_err(|e| e.to_string())?.folders.iter()
+        .find(|f| repo_key(&f.path) == key).map(|f| f.path.clone()).unwrap_or(new_folder);
+    // Acquire before changing the watch list, even for drag/drop or the tray.
+    let _operation = begin_repo_operation(state, &new_folder, "automatic monitoring start")?;
     let last_head_hash = if is_repo {
         run_git(&new_folder, &["rev-parse", "HEAD"])
             .ok()
@@ -2512,7 +2532,6 @@ fn add_folder_by_path_internal(
     }
     save_store(state)?;
     if is_repo {
-        let _operation = begin_repo_operation(state, &new_folder, "automatic monitoring start")?;
         enable_monitoring(app, state, &new_folder)?;
     } else {
         update_tray_menu(app)?;
@@ -2525,6 +2544,52 @@ fn add_folder_by_path_internal(
         .clone())
 }
 
+// Do not pause a saved folder just because a running agent got there first.
+// On handoff, observe future writes only. A scoped agent can leave unrelated
+// work in the tree that must not be swept into a desktop startup commit.
+fn resume_saved_folders(app: &AppHandle, startup: bool) {
+    let state = app.state::<AppState>();
+    let waiting = {
+        let Ok(mut deferred) = state.deferred.lock() else { return };
+        std::mem::take(&mut *deferred)
+    };
+    if !startup && waiting.is_empty() { return; }
+    let Ok(folders) = state.store.lock().map(|store| store.folders.clone()) else { return };
+    for folder in folders {
+        let path = folder.path;
+        if !folder.monitoring || (!startup && !waiting.contains(&path)) || !is_git_repo_path(&path) {
+            continue;
+        }
+        let result = (|| -> CommandResult<()> {
+            let _lease = sessions::desktop_lease(&path)?;
+            safe_repo_snapshot(&path, false)?;
+            if startup {
+                start_monitoring_and_reconcile(app, &path, changed_paths_for_monitoring(&path)?)?;
+            } else {
+                start_monitoring_watcher(app.clone(), path.clone())?;
+                emit(app, "repo-updated", path.clone());
+            }
+            Ok(())
+        })();
+        if let Err(err) = result {
+            if err == sessions::BUSY {
+                if let Ok(mut deferred) = state.deferred.lock() { deferred.insert(path); }
+                continue;
+            }
+            stop_monitoring_watcher(&state, &path);
+            if let Ok(mut store) = state.store.lock() {
+                if let Some(f) = store.folders.iter_mut().find(|f| f.path == path) {
+                    f.monitoring = false;
+                }
+            }
+            let _ = save_store(&state);
+            emit(app, "monitoring-error", json!({
+                "path":path, "code":"STARTUP_RECONCILIATION_FAILED", "message":err
+            }));
+        }
+    }
+}
+
 fn update_folders_listener(app: &AppHandle) -> CommandResult<()> {
     let state = app.state::<AppState>();
     let mut changed_folders = Vec::new();
@@ -2533,7 +2598,8 @@ fn update_folders_listener(app: &AppHandle) -> CommandResult<()> {
         let mut store = state.store.lock().map_err(|e| e.to_string())?;
         let minutes_threshold = store.minutes_commit_threshold;
         for folder in &mut store.folders {
-            if time_rewrite_due(folder, minutes_threshold, now) {
+            if time_rewrite_due(folder, minutes_threshold, now)
+                && state.watchers.lock().is_ok_and(|w| w.contains_key(&folder.path)) {
                 let app_clone = app.clone();
                 let folder_path = folder.path.clone();
                 thread::spawn(move || {
@@ -2858,6 +2924,44 @@ fn set_selected(
 }
 
 #[tauri::command]
+fn agent_sessions(state: tauri::State<'_, AppState>) -> CommandResult<Value> {
+    let sessions = sessions::list()?;
+    let store = state.store.lock().map_err(|e| e.to_string())?;
+    let saved: HashMap<_, _> = store.folders.iter().map(|f| (repo_key(&f.path), f.monitoring)).collect();
+    Ok(json!({"sessions": sessions, "saved":saved}))
+}
+
+#[tauri::command]
+async fn agent_history(id: String, skip: usize) -> CommandResult<Value> {
+    tauri::async_runtime::spawn_blocking(move || sessions::history(&id, skip))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn agent_diff(id: String, hash: String) -> CommandResult<String> {
+    tauri::async_runtime::spawn_blocking(move || sessions::diff(&id, &hash))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn monitor_agent_folder(
+    app: AppHandle, state: tauri::State<'_, AppState>, id: String,
+) -> CommandResult<()> {
+    let record = sessions::find(&id)?;
+    if record.state == "watching" { return Err(sessions::BUSY.into()); }
+    let _lease = sessions::desktop_lease(&record.repo)?;
+    if state.store.lock().map_err(|e| e.to_string())?.folders.iter()
+        .any(|f| repo_key(&f.path) == record.repo) {
+        return Err("This folder is already in Monitored Folders.".into());
+    }
+    // Promotion starts desktop monitoring for the whole worktree. Refuse to
+    // absorb changes the user or a scoped agent deliberately left out.
+    safe_repo_snapshot(&record.repo, true)?;
+    add_folder_by_path_internal(&app, &state, record.repo)?;
+    Ok(())
+}
+
+#[tauri::command]
 fn get_folders(state: tauri::State<'_, AppState>) -> CommandResult<Vec<FolderObj>> {
     Ok(state
         .store
@@ -2937,6 +3041,8 @@ fn has_diffs(folder_obj: FolderObj) -> CommandResult<bool> {
 #[tauri::command]
 fn remove_git_folder(folder_obj: FolderObj) -> CommandResult<()> {
     if !folder_obj.needs_relocation {
+        let _lease = is_git_repo_path(&folder_obj.path)
+            .then(|| sessions::desktop_lease(&folder_obj.path)).transpose()?;
         let git_dir = Path::new(&folder_obj.path).join(".git");
         if git_dir.exists() {
             fs::remove_dir_all(git_dir).map_err(|e| e.to_string())?;
@@ -4372,6 +4478,7 @@ fn generate_readme(
     state: tauri::State<'_, AppState>,
     folder_path: String,
 ) -> CommandResult<String> {
+    let _operation = begin_repo_operation(&state, &folder_path, "README generation")?;
     let (author, license, model) = {
         let store = state.store.lock().map_err(|e| e.to_string())?;
         (
@@ -4891,6 +4998,7 @@ fn push_to_gitea(
     state: tauri::State<'_, AppState>,
     folder_path: String,
 ) -> CommandResult<Value> {
+    let _operation = begin_repo_operation(&state, &folder_path, "push")?;
     let token = state
         .store
         .lock()
@@ -5021,6 +5129,7 @@ fn main() {
         store: Mutex::new(store),
         store_path: path,
         watchers: Mutex::new(HashMap::new()),
+        deferred: Mutex::new(HashSet::new()),
         pending: Mutex::new(HashMap::new()),
         active: Mutex::new(HashSet::new()),
         repo_operations: Mutex::new(HashMap::new()),
@@ -5056,48 +5165,10 @@ fn main() {
             if let Err(err) = update_tray_menu(&app_handle) {
                 eprintln!("[AutoGit] failed to build tray menu: {err}");
             }
-            let folders = app
-                .state::<AppState>()
-                .store
-                .lock()
-                .map(|store| store.folders.clone())
-                .unwrap_or_default();
-            for folder in folders {
-                if folder.monitoring {
-                    let folder_path = folder.path;
-                    if !is_git_repo_path(&folder_path) {
-                        continue;
-                    }
-                    let result = safe_repo_snapshot(&folder_path, false)
-                        .and_then(|_| changed_paths_for_monitoring(&folder_path))
-                        .and_then(|paths| {
-                            start_monitoring_and_reconcile(&app_handle, &folder_path, paths)
-                        });
-                    if let Err(err) = result {
-                        let state = app_handle.state::<AppState>();
-                        stop_monitoring_watcher(&state, &folder_path);
-                        if let Ok(mut store) = state.store.lock() {
-                            if let Some(folder) =
-                                store.folders.iter_mut().find(|f| f.path == folder_path)
-                            {
-                                folder.monitoring = false;
-                            }
-                        }
-                        let _ = save_store(&state);
-                        emit(
-                            &app_handle,
-                            "monitoring-error",
-                            json!({
-                                "path": folder_path,
-                                "code": "STARTUP_RECONCILIATION_FAILED",
-                                "message": err
-                            }),
-                        );
-                    }
-                }
-            }
+            resume_saved_folders(&app_handle, true);
             let monitor_app = app_handle.clone();
             thread::spawn(move || loop {
+                resume_saved_folders(&monitor_app, false);
                 let _ = update_folders_listener(&monitor_app);
                 thread::sleep(Duration::from_secs(3));
             });
@@ -5123,6 +5194,10 @@ fn main() {
             get_selected,
             set_selected,
             get_folders,
+            agent_sessions,
+            agent_history,
+            agent_diff,
+            monitor_agent_folder,
             add_folder,
             add_folder_by_path,
             remove_folder,
