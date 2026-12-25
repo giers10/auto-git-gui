@@ -50,7 +50,8 @@ fn fixture() -> TempDir {
 
 fn cli(repo: &Path, action: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_auto-git"));
-    cmd.env("AUTO_GIT_SESSION", "test")
+    cmd.env("AUTO_GIT_DATA_DIR", repo.join(".git/test-data"))
+        .env("AUTO_GIT_SESSION", "test")
         .args(["--headless", action])
         .arg(repo);
     cmd

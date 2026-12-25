@@ -7,7 +7,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc;
 
 const SOCKET: &str = "auto-git-agent.sock";
-const USAGE: &str = "auto-git-agent watch REPO [--only RELATIVE_PATH]... [--message SUMMARY] [--idle SECONDS]\nauto-git-agent status|flush|stop REPO";
+const USAGE: &str = "auto-git-agent watch REPO [--only RELATIVE_PATH]... [--message SUMMARY] [--idle SECONDS]\nauto-git-agent status|flush|stop REPO\nauto-git-agent list";
 const DEBOUNCE: Duration = Duration::from_millis(1800);
 const TICK: Duration = Duration::from_millis(150);
 
@@ -35,6 +35,10 @@ fn owner() -> String {
 fn run(args: Vec<String>) -> Result<()> {
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
         println!("{USAGE}");
+        return Ok(());
+    }
+    if args == ["list"] {
+        println!("{}", serde_json::to_string(&sessions::list()?)?);
         return Ok(());
     }
     if args.len() < 2 {
@@ -69,17 +73,20 @@ fn run(args: Vec<String>) -> Result<()> {
 
 // Read only enough of the desktop state to avoid competing with its watcher.
 // A saved monitoring flag by itself does not mean the desktop app is running.
-fn desktop_state(repo: &str) -> Result<&'static str> {
+fn saved_monitoring(repo: &str) -> Result<Option<bool>> {
     let source = match fs::read(store_path()) {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok("inactive"),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         result => result?,
     };
     let config: StoreData = serde_json::from_slice(&source)?;
-    let Some(folder) = config.folders.iter().find(|f| repo_key(&f.path) == repo) else {
-        return Ok("inactive");
-    };
-    if !folder.monitoring {
-        return Ok("paused");
+    Ok(config.folders.iter().find(|f| repo_key(&f.path) == repo).map(|f| f.monitoring))
+}
+
+fn desktop_state(repo: &str) -> Result<&'static str> {
+    match saved_monitoring(repo)? {
+        None => return Ok("inactive"),
+        Some(false) => return Ok("paused"),
+        Some(true) => (),
     }
 
     let list = Command::new("/bin/ps")
@@ -151,7 +158,7 @@ struct Session<'a> {
     only: Vec<PathBuf>,
     summary: Option<&'a str>,
     expected: RepoSnapshot,
-    commits: usize,
+    activity: sessions::Publisher,
 }
 
 fn changes(repo: &str) -> Result<Vec<String>> {
@@ -263,6 +270,7 @@ impl<'a> Session<'a> {
             .map(|s| Path::new(root).join(s))
             .filter(|p| fs::symlink_metadata(p).is_ok())
             .collect();
+        let activity = sessions::Publisher::start(root, summary, &only, initial.len(), &expected.head, idle)?;
         let mut session = Session {
             root,
             initial,
@@ -270,7 +278,7 @@ impl<'a> Session<'a> {
             only,
             summary,
             expected,
-            commits: 0,
+            activity,
         };
         if let Ok(meta) = fs::symlink_metadata(SOCKET) {
             if !meta.file_type().is_socket() {
@@ -374,7 +382,10 @@ impl<'a> Session<'a> {
         self.expected.head = run_git(self.root, &["rev-parse", "HEAD"])?
             .trim()
             .to_owned();
-        self.commits += 1;
+        self.activity.record.commits += 1;
+        self.activity.record.head.clone_from(&self.expected.head);
+        self.activity.record.latest_paths = staged.iter().map(|p| p.to_string()).collect();
+        self.activity.publish("watching");
         println!(
             "{}",
             json!({"event":"commit","head":self.expected.head,"paths":staged})
@@ -393,8 +404,9 @@ impl<'a> Session<'a> {
     }
 
     fn flush(&mut self) -> Result<()> {
-        if desktop_state(self.root)? != "inactive" {
-            return Err("Desktop monitoring or pause detected. Ending this watch.".into());
+        // The desktop shares our worktree lock and defers until we release it.
+        if saved_monitoring(self.root)? == Some(false) {
+            return Err("Desktop monitoring paused. Ending this watch.".into());
         }
         self.check_head()?;
         let paths: Vec<_> = changes(self.root)?
@@ -425,8 +437,9 @@ impl<'a> Session<'a> {
     }
 
     fn report(&self, state: &str) -> Value {
-        json!({"state":state,"repo":self.root,"head":self.expected.head,"commits":self.commits,
-            "only":self.only,"preexisting":self.initial.len()})
+        let mut record = json!(self.activity.record);
+        record["state"] = json!(state);
+        record
     }
 
     fn request(&mut self, stream: &mut UnixStream) -> Result<(bool, Value)> {
@@ -444,6 +457,7 @@ impl<'a> Session<'a> {
             Some(action @ ("flush" | "stop")) if mine => {
                 self.flush()?;
                 let stop = action == "stop";
+                if stop { self.activity.publish("stopped"); }
                 Ok((stop, self.report(if stop { "stopped" } else { "watching" })))
             }
             _ => Ok((
@@ -469,6 +483,7 @@ impl<'a> Session<'a> {
         let mut deadline = Instant::now() + idle;
         let mut due = None;
         loop {
+            let before = self.activity.record.commits;
             match socket.accept() {
                 Ok((mut stream, _)) => match self.request(&mut stream) {
                     Ok((stop, response)) => {
@@ -489,15 +504,19 @@ impl<'a> Session<'a> {
                 due = Some(Instant::now() + DEBOUNCE);
             }
             if due.is_some_and(|t| Instant::now() >= t) {
-                let before = self.commits;
                 self.flush()?;
-                if before != self.commits {
-                    deadline = Instant::now() + idle;
-                }
                 due = None;
+            }
+            if before != self.activity.record.commits {
+                deadline = Instant::now() + idle;
             }
             if Instant::now() >= deadline {
                 self.flush()?;
+                if before != self.activity.record.commits {
+                    deadline = Instant::now() + idle;
+                    continue;
+                }
+                self.activity.publish("expired");
                 println!("{}", self.report("expired"));
                 return Ok(());
             }

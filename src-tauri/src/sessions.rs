@@ -200,7 +200,7 @@ pub fn history(id: &str, skip: usize) -> CommandResult<Value> {
 
 pub fn diff(id: &str, hash: &str) -> CommandResult<String> {
     let r = find(id)?;
-    if !valid_hash(hash) || !is_ancestor(&r.repo, hash, &r.head) {
+    if !valid_hash(hash) || run_git(&r.repo, &["merge-base", "--is-ancestor", hash, &r.head]).is_err() {
         return Err("This commit is outside the session history.".into());
     }
     let raw = run_git(&r.repo, &["show", "--format=", "--no-color", "--no-ext-diff",
