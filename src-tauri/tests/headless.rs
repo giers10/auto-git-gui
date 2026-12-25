@@ -172,6 +172,7 @@ fn inactivity_ends_monitoring() {
         .unwrap()
         .success());
     assert_eq!(request(repo, "status")["state"], "inactive");
+    assert_eq!(list(&repo.join(".git/test-data"))[0]["state"], "expired");
 }
 
 #[test]
@@ -242,6 +243,7 @@ fn failed_hook_leaves_the_real_index_untouched() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("commit failed"));
     assert_eq!(git(repo, &["status", "--short"]), "?? new");
     assert!(!repo.join(".git/index.lock").exists());
+    assert_eq!(list(&repo.join(".git/test-data"))[0]["state"], "failed");
 }
 
 #[test]
@@ -295,4 +297,103 @@ fn changes_outside_the_session_stop_the_watch() {
     assert!(!cli(repo, "flush").output().unwrap().status.success());
     assert_eq!(git(repo, &["log", "-1", "--format=%s"]), "external");
     assert_eq!(git(repo, &["diff", "--name-only"]), "before");
+}
+
+fn list(data: &Path) -> Vec<Value> {
+    let output = Command::new(env!("CARGO_BIN_EXE_auto-git"))
+        .env("AUTO_GIT_DATA_DIR", data)
+        .args(["--headless", "list"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn live_and_recent_activity_tracks_only_agent_commits_without_enrolling() {
+    let dir = fixture();
+    let repo = dir.path();
+    let data = repo.join(".git/test-data");
+    assert!(list(&data).is_empty());
+    assert!(!data.exists());
+    fs::write(repo.join("before"), "already dirty").unwrap();
+    let mut agent = watch(repo, &["--only", "src", "--message", "Change a <label>"]);
+    let first = list(&data);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["state"], "watching");
+    assert_eq!(first[0]["summary"], "Change a <label>");
+    assert_eq!(first[0]["preexisting"], 1);
+    assert_eq!(first[0]["only"][0], "src");
+    assert_eq!(first[0]["commits"], 0);
+    assert_eq!(first[0]["id"], request(repo, "status")["id"]);
+    assert!(first[0].get("owner").is_none());
+    fs::write(repo.join("src/a"), "one").unwrap();
+    request(repo, "flush");
+    let during = list(&data);
+    assert_eq!(during[0]["commits"], 1);
+    assert_eq!(during[0]["latestPaths"][0], "src/a");
+    assert_eq!(during[0]["head"], git(repo, &["rev-parse", "HEAD"]));
+    fs::write(repo.join("src/b"), "two").unwrap();
+    let stop = request(repo, "stop");
+    assert!(agent.0.wait().unwrap().success());
+    let recent = list(&data);
+    assert_eq!(recent[0]["state"], "stopped");
+    assert_eq!(recent[0]["commits"], 2);
+    assert_eq!(recent[0]["head"], stop["head"]);
+    assert_eq!(recent[0]["id"], first[0]["id"]);
+    assert_eq!(git(repo, &["status", "--short"]), " M before");
+    assert!(!data.join("config.json").exists());
+    let _next = watch(repo, &["--message", "Different task"]);
+    let next = list(&data);
+    assert_eq!(next.len(), 2);
+    assert_eq!(next[0]["state"], "watching");
+    assert_ne!(next[0]["id"], first[0]["id"]);
+    assert_eq!(next[1]["head"], stop["head"]);
+    request(repo, "stop");
+}
+
+#[test]
+fn crashed_watch_is_never_reported_live_or_mistaken_for_a_new_one() {
+    let dir = fixture();
+    let repo = dir.path();
+    let data = repo.join(".git/test-data");
+    let first = watch(repo, &[]);
+    let id = list(&data)[0]["id"].clone();
+    drop(first);
+    assert_eq!(list(&data)[0]["state"], "interrupted");
+    let _next = watch(repo, &[]);
+    let next = list(&data);
+    assert_eq!(next[0]["state"], "watching");
+    assert_ne!(next[0]["id"], id);
+    assert_eq!(next[1]["state"], "interrupted");
+    request(repo, "stop");
+}
+
+#[test]
+fn saved_pause_and_exclusive_desktop_lock_are_respected() {
+    let dir = fixture();
+    let repo = dir.path();
+    let data = repo.join(".git/test-data");
+    fs::create_dir_all(&data).unwrap();
+    let config = data.join("config.json");
+    let paused = serde_json::json!({"folders": [{"path":repo, "monitoring":false}]}).to_string();
+    fs::write(&config, &paused).unwrap();
+    assert_eq!(request(repo, "status")["state"], "paused");
+    assert!(!cli(repo, "watch").output().unwrap().status.success());
+    assert_eq!(fs::read_to_string(&config).unwrap(), paused);
+    fs::remove_file(config).unwrap();
+    let lock = fs::File::create(repo.join(".git/auto-git-agent.lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(!cli(repo, "watch").output().unwrap().status.success());
+    drop(lock);
+    let mut agent = watch(repo, &[]);
+    let contender = fs::File::open(repo.join(".git/auto-git-agent.lock")).unwrap();
+    assert!(contender.try_lock().is_err());
+    request(repo, "stop");
+    agent.0.wait().unwrap();
+    contender.try_lock().unwrap();
 }

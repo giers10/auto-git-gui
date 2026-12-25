@@ -79,7 +79,11 @@ fn saved_monitoring(repo: &str) -> Result<Option<bool>> {
         result => result?,
     };
     let config: StoreData = serde_json::from_slice(&source)?;
-    Ok(config.folders.iter().find(|f| repo_key(&f.path) == repo).map(|f| f.monitoring))
+    Ok(config
+        .folders
+        .iter()
+        .find(|f| repo_key(&f.path) == repo)
+        .map(|f| f.monitoring))
 }
 
 fn desktop_state(repo: &str) -> Result<&'static str> {
@@ -270,7 +274,8 @@ impl<'a> Session<'a> {
             .map(|s| Path::new(root).join(s))
             .filter(|p| fs::symlink_metadata(p).is_ok())
             .collect();
-        let activity = sessions::Publisher::start(root, summary, &only, initial.len(), &expected.head, idle)?;
+        let activity =
+            sessions::Publisher::start(root, summary, &only, initial.len(), &expected.head, idle)?;
         let mut session = Session {
             root,
             initial,
@@ -457,7 +462,9 @@ impl<'a> Session<'a> {
             Some(action @ ("flush" | "stop")) if mine => {
                 self.flush()?;
                 let stop = action == "stop";
-                if stop { self.activity.publish("stopped"); }
+                if stop {
+                    self.activity.publish("stopped");
+                }
                 Ok((stop, self.report(if stop { "stopped" } else { "watching" })))
             }
             _ => Ok((

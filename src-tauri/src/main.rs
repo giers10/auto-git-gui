@@ -450,7 +450,8 @@ fn begin_repo_operation<'a>(
 ) -> CommandResult<RepoOperationGuard<'a>> {
     let key = repo_key(repo_path);
     let lease = is_git_repo_path(repo_path)
-        .then(|| sessions::desktop_lease(repo_path)).transpose()?;
+        .then(|| sessions::desktop_lease(repo_path))
+        .transpose()?;
     let mut operations = state.repo_operations.lock().map_err(|e| e.to_string())?;
     if let Some(active) = operations.get(&key) {
         return Err(format!(
@@ -459,7 +460,11 @@ fn begin_repo_operation<'a>(
     }
     operations.insert(key.clone(), operation.to_string());
     drop(operations);
-    Ok(RepoOperationGuard { state, key, _lease: lease })
+    Ok(RepoOperationGuard {
+        state,
+        key,
+        _lease: lease,
+    })
 }
 
 fn repo_is_busy(state: &AppState, repo_path: &str) -> bool {
@@ -526,7 +531,10 @@ fn debug(msg: impl AsRef<str>) {
 
 fn store_path() -> PathBuf {
     // Let integration tests and development builds use an isolated store.
-    if let Some(dir) = std::env::var_os("AUTO_GIT_DATA_DIR").map(PathBuf::from).filter(|p| p.is_absolute()) {
+    if let Some(dir) = std::env::var_os("AUTO_GIT_DATA_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
         return dir.join("config.json");
     }
     let base = dirs::data_dir()
@@ -2328,11 +2336,13 @@ fn start_monitoring_watcher(app: AppHandle, folder_path: String) -> CommandResul
     watcher
         .watch(Path::new(&folder_path), RecursiveMode::Recursive)
         .map_err(|e| e.to_string())?;
-    state
-        .watchers
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(folder_path.clone(), DesktopWatch { _watcher: watcher, _lease: lease });
+    state.watchers.lock().map_err(|e| e.to_string())?.insert(
+        folder_path.clone(),
+        DesktopWatch {
+            _watcher: watcher,
+            _lease: lease,
+        },
+    );
     debug(format!("[MONITOR] Watcher active for {folder_path}"));
     Ok(())
 }
@@ -2494,8 +2504,15 @@ fn add_folder_by_path_internal(
 ) -> CommandResult<Vec<FolderObj>> {
     let is_repo = is_git_repo_path(&new_folder);
     let key = repo_key(&new_folder);
-    let new_folder = state.store.lock().map_err(|e| e.to_string())?.folders.iter()
-        .find(|f| repo_key(&f.path) == key).map(|f| f.path.clone()).unwrap_or(new_folder);
+    let new_folder = state
+        .store
+        .lock()
+        .map_err(|e| e.to_string())?
+        .folders
+        .iter()
+        .find(|f| repo_key(&f.path) == key)
+        .map(|f| f.path.clone())
+        .unwrap_or(new_folder);
     // Acquire before changing the watch list, even for drag/drop or the tray.
     let _operation = begin_repo_operation(state, &new_folder, "automatic monitoring start")?;
     let last_head_hash = if is_repo {
@@ -2550,14 +2567,21 @@ fn add_folder_by_path_internal(
 fn resume_saved_folders(app: &AppHandle, startup: bool) {
     let state = app.state::<AppState>();
     let waiting = {
-        let Ok(mut deferred) = state.deferred.lock() else { return };
+        let Ok(mut deferred) = state.deferred.lock() else {
+            return;
+        };
         std::mem::take(&mut *deferred)
     };
-    if !startup && waiting.is_empty() { return; }
-    let Ok(folders) = state.store.lock().map(|store| store.folders.clone()) else { return };
+    if !startup && waiting.is_empty() {
+        return;
+    }
+    let Ok(folders) = state.store.lock().map(|store| store.folders.clone()) else {
+        return;
+    };
     for folder in folders {
         let path = folder.path;
-        if !folder.monitoring || (!startup && !waiting.contains(&path)) || !is_git_repo_path(&path) {
+        if !folder.monitoring || (!startup && !waiting.contains(&path)) || !is_git_repo_path(&path)
+        {
             continue;
         }
         let result = (|| -> CommandResult<()> {
@@ -2573,7 +2597,9 @@ fn resume_saved_folders(app: &AppHandle, startup: bool) {
         })();
         if let Err(err) = result {
             if err == sessions::BUSY {
-                if let Ok(mut deferred) = state.deferred.lock() { deferred.insert(path); }
+                if let Ok(mut deferred) = state.deferred.lock() {
+                    deferred.insert(path);
+                }
                 continue;
             }
             stop_monitoring_watcher(&state, &path);
@@ -2583,9 +2609,13 @@ fn resume_saved_folders(app: &AppHandle, startup: bool) {
                 }
             }
             let _ = save_store(&state);
-            emit(app, "monitoring-error", json!({
-                "path":path, "code":"STARTUP_RECONCILIATION_FAILED", "message":err
-            }));
+            emit(
+                app,
+                "monitoring-error",
+                json!({
+                    "path":path, "code":"STARTUP_RECONCILIATION_FAILED", "message":err
+                }),
+            );
         }
     }
 }
@@ -2599,7 +2629,11 @@ fn update_folders_listener(app: &AppHandle) -> CommandResult<()> {
         let minutes_threshold = store.minutes_commit_threshold;
         for folder in &mut store.folders {
             if time_rewrite_due(folder, minutes_threshold, now)
-                && state.watchers.lock().is_ok_and(|w| w.contains_key(&folder.path)) {
+                && state
+                    .watchers
+                    .lock()
+                    .is_ok_and(|w| w.contains_key(&folder.path))
+            {
                 let app_clone = app.clone();
                 let folder_path = folder.path.clone();
                 thread::spawn(move || {
@@ -2927,31 +2961,47 @@ fn set_selected(
 fn agent_sessions(state: tauri::State<'_, AppState>) -> CommandResult<Value> {
     let sessions = sessions::list()?;
     let store = state.store.lock().map_err(|e| e.to_string())?;
-    let saved: HashMap<_, _> = store.folders.iter().map(|f| (repo_key(&f.path), f.monitoring)).collect();
+    let saved: HashMap<_, _> = store
+        .folders
+        .iter()
+        .map(|f| (repo_key(&f.path), f.monitoring))
+        .collect();
     Ok(json!({"sessions": sessions, "saved":saved}))
 }
 
 #[tauri::command]
 async fn agent_history(id: String, skip: usize) -> CommandResult<Value> {
     tauri::async_runtime::spawn_blocking(move || sessions::history(&id, skip))
-        .await.map_err(|e| e.to_string())?
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn agent_diff(id: String, hash: String) -> CommandResult<String> {
     tauri::async_runtime::spawn_blocking(move || sessions::diff(&id, &hash))
-        .await.map_err(|e| e.to_string())?
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 fn monitor_agent_folder(
-    app: AppHandle, state: tauri::State<'_, AppState>, id: String,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: String,
 ) -> CommandResult<()> {
     let record = sessions::find(&id)?;
-    if record.state == "watching" { return Err(sessions::BUSY.into()); }
+    if record.state == "watching" {
+        return Err(sessions::BUSY.into());
+    }
     let _lease = sessions::desktop_lease(&record.repo)?;
-    if state.store.lock().map_err(|e| e.to_string())?.folders.iter()
-        .any(|f| repo_key(&f.path) == record.repo) {
+    if state
+        .store
+        .lock()
+        .map_err(|e| e.to_string())?
+        .folders
+        .iter()
+        .any(|f| repo_key(&f.path) == record.repo)
+    {
         return Err("This folder is already in Monitored Folders.".into());
     }
     // Promotion starts desktop monitoring for the whole worktree. Refuse to
@@ -3042,7 +3092,8 @@ fn has_diffs(folder_obj: FolderObj) -> CommandResult<bool> {
 fn remove_git_folder(folder_obj: FolderObj) -> CommandResult<()> {
     if !folder_obj.needs_relocation {
         let _lease = is_git_repo_path(&folder_obj.path)
-            .then(|| sessions::desktop_lease(&folder_obj.path)).transpose()?;
+            .then(|| sessions::desktop_lease(&folder_obj.path))
+            .transpose()?;
         let git_dir = Path::new(&folder_obj.path).join(".git");
         if git_dir.exists() {
             fs::remove_dir_all(git_dir).map_err(|e| e.to_string())?;

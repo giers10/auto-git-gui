@@ -12,17 +12,30 @@ pub const BUSY: &str = "Another Auto-Git watcher owns this worktree. Wait for it
 // Agents (including pre-1.1 agents) already hold this lock throughout a watch.
 pub type Lease = Arc<fs::File>;
 pub fn desktop_lease(root: &str) -> CommandResult<Lease> {
-    static LEASES: LazyLock<Mutex<HashMap<PathBuf, Weak<fs::File>>>> = LazyLock::new(Mutex::default);
+    static LEASES: LazyLock<Mutex<HashMap<PathBuf, Weak<fs::File>>>> =
+        LazyLock::new(Mutex::default);
     let dot = Path::new(root).join(".git");
-    let dir = if dot.is_dir() { dot } else { git_dir_path(root)? };
-    let key = dir.canonicalize().map_err(|e| e.to_string())?.join("auto-git-agent.lock");
+    let dir = if dot.is_dir() {
+        dot
+    } else {
+        git_dir_path(root)?
+    };
+    let key = dir
+        .canonicalize()
+        .map_err(|e| e.to_string())?
+        .join("auto-git-agent.lock");
     let mut leases = LEASES.lock().map_err(|e| e.to_string())?;
     if let Some(held) = leases.get(&key).and_then(Weak::upgrade) {
         return Ok(held);
     }
     leases.retain(|_, v| v.strong_count() > 0);
-    let file = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
-        .open(&key).map_err(|e| e.to_string())?;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&key)
+        .map_err(|e| e.to_string())?;
     match file.try_lock() {
         Ok(()) => (),
         Err(fs::TryLockError::WouldBlock) => return Err(BUSY.into()),
@@ -64,10 +77,17 @@ fn load(dir: &Path) -> io::Result<Vec<Record>> {
     for file in files.flatten() {
         let path = file.path();
         if path.extension().and_then(|s| s.to_str()) != Some("json")
-            || !file.file_type().is_ok_and(|t| t.is_file()) { continue; }
+            || !file.file_type().is_ok_and(|t| t.is_file())
+        {
+            continue;
+        }
         let Ok(raw) = fs::read(&path) else { continue };
-        let Ok(mut entry) = serde_json::from_slice::<Record>(&raw) else { continue };
-        if path.file_stem() != Some(entry.id.as_ref()) || !valid_hash(&entry.head) { continue; }
+        let Ok(mut entry) = serde_json::from_slice::<Record>(&raw) else {
+            continue;
+        };
+        if path.file_stem() != Some(entry.id.as_ref()) || !valid_hash(&entry.head) {
+            continue;
+        }
         if entry.state == "watching" {
             let alive = fs::File::open(path.with_extension("live"))
                 .is_ok_and(|file| matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)));
@@ -83,20 +103,30 @@ fn load(dir: &Path) -> io::Result<Vec<Record>> {
                         }
                     }
                 }
-                if entry.state == "watching" { entry.state = "interrupted".to_owned(); }
+                if entry.state == "watching" {
+                    entry.state = "interrupted".to_owned();
+                }
             }
         }
         entries.push(entry);
     }
     entries.sort_by(|a, b| {
-        (b.state == "watching", b.updated_at, &b.id).cmp(&(a.state == "watching", a.updated_at, &a.id))
+        (b.state == "watching", b.updated_at, &b.id).cmp(&(
+            a.state == "watching",
+            a.updated_at,
+            &a.id,
+        ))
     });
     Ok(entries)
 }
 
 fn prune(dir: &Path) {
     if let Ok(records) = load(dir) {
-        for r in records.iter().filter(|r| r.state != "watching").skip(RECENT_LIMIT) {
+        for r in records
+            .iter()
+            .filter(|r| r.state != "watching")
+            .skip(RECENT_LIMIT)
+        {
             for ext in ["json", "live"] {
                 let _ = fs::remove_file(dir.join(format!("{}.{ext}", r.id)));
             }
@@ -120,24 +150,46 @@ pub struct Publisher {
 
 #[cfg(unix)]
 impl Publisher {
-    pub fn start(repo: &str, summary: Option<&str>, only: &[PathBuf], preexisting: usize,
-                 head: &str, idle: Duration) -> io::Result<Self> {
+    pub fn start(
+        repo: &str,
+        summary: Option<&str>,
+        only: &[PathBuf],
+        preexisting: usize,
+        head: &str,
+        idle: Duration,
+    ) -> io::Result<Self> {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         let dir = directory();
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
         let started_at = now_ms();
         let id = format!("{}-{}", started_at, std::process::id());
         let path = dir.join(format!("{id}.json"));
-        let lease = fs::OpenOptions::new().read(true).write(true).create_new(true)
-            .mode(0o600).open(path.with_extension("live"))?;
+        let lease = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path.with_extension("live"))?;
         lease.lock()?;
         let publisher = Self {
-            path, _lease: lease,
+            path,
+            _lease: lease,
             record: Record {
-                id, repo: repo.into(), state: "watching".into(),
-                summary: summary.unwrap_or("Automatic commits").into(), only: only.to_vec(),
-                started_at, updated_at: started_at, preexisting, idle_seconds: idle.as_secs(),
-                commits: 0, head: head.into(), latest_paths: Vec::new(),
+                id,
+                repo: repo.into(),
+                state: "watching".into(),
+                summary: summary.unwrap_or("Automatic commits").into(),
+                only: only.to_vec(),
+                started_at,
+                updated_at: started_at,
+                preexisting,
+                idle_seconds: idle.as_secs(),
+                commits: 0,
+                head: head.into(),
+                latest_paths: Vec::new(),
             },
         };
         publisher.save()?;
@@ -157,14 +209,18 @@ impl Publisher {
         self.record.state = state.into();
         self.record.updated_at = now_ms();
         // A display update must not turn a successful Git commit into a failure.
-        if let Err(e) = self.save() { eprintln!("Cannot update Auto-Git activity: {e}"); }
+        if let Err(e) = self.save() {
+            eprintln!("Cannot update Auto-Git activity: {e}");
+        }
     }
 }
 
 #[cfg(unix)]
 impl Drop for Publisher {
     fn drop(&mut self) {
-        if self.record.state == "watching" { self.publish("failed"); }
+        if self.record.state == "watching" {
+            self.publish("failed");
+        }
         let _ = fs::remove_file(self.path.with_extension("live"));
         prune(self.path.parent().unwrap());
     }
@@ -175,7 +231,10 @@ fn valid_hash(hash: &str) -> bool {
 }
 
 pub fn find(id: &str) -> CommandResult<Record> {
-    let r = list()?.into_iter().find(|r| r.id == id).ok_or("Session is no longer available.")?;
+    let r = list()?
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or("Session is no longer available.")?;
     if !is_git_repo_path(&r.repo) || repo_key(&r.repo) != r.repo {
         return Err("Worktree is unavailable. Check its location.".into());
     }
@@ -186,26 +245,113 @@ pub fn find(id: &str) -> CommandResult<Record> {
 // cannot silently change what a previous session is showing.
 pub fn history(id: &str, skip: usize) -> CommandResult<Value> {
     let r = find(id)?;
-    let raw = run_git(&r.repo, &["log", "--first-parent", "--no-show-signature",
-        &format!("--skip={skip}"), &format!("--max-count={}", PAGE + 1),
-        "--format=%H%x1f%aI%x1f%s", &r.head, "--"])?;
-    let commits: Vec<_> = raw.lines().take(PAGE).filter_map(|line| {
-        let mut parts = line.splitn(3, '\x1f');
-        let hash = parts.next()?;
-        let date = parts.next()?;
-        Some(json!({"hash":hash, "date":date, "message":parts.next().unwrap_or("")}))
-    }).collect();
+    let raw = run_git(
+        &r.repo,
+        &[
+            "log",
+            "--first-parent",
+            "--no-show-signature",
+            &format!("--skip={skip}"),
+            &format!("--max-count={}", PAGE + 1),
+            "--format=%H%x1f%aI%x1f%s",
+            &r.head,
+            "--",
+        ],
+    )?;
+    let commits: Vec<_> = raw
+        .lines()
+        .take(PAGE)
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\x1f');
+            let hash = parts.next()?;
+            let date = parts.next()?;
+            Some(json!({"hash":hash, "date":date, "message":parts.next().unwrap_or("")}))
+        })
+        .collect();
     Ok(json!({"commits": commits, "more": raw.lines().count() > PAGE}))
 }
 
 pub fn diff(id: &str, hash: &str) -> CommandResult<String> {
     let r = find(id)?;
-    if !valid_hash(hash) || run_git(&r.repo, &["merge-base", "--is-ancestor", hash, &r.head]).is_err() {
+    if !valid_hash(hash)
+        || run_git(&r.repo, &["merge-base", "--is-ancestor", hash, &r.head]).is_err()
+    {
         return Err("This commit is outside the session history.".into());
     }
-    let raw = run_git(&r.repo, &["show", "--format=", "--no-color", "--no-ext-diff",
-        "--no-textconv", hash, "--"])?;
+    let raw = run_git(
+        &r.repo,
+        &[
+            "show",
+            "--format=",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            hash,
+            "--",
+        ],
+    )?;
     let mut display = raw.chars().take(100_000).collect::<String>();
-    if display.len() < raw.len() { display.push_str("\n… Diff truncated for display."); }
+    if display.len() < raw.len() {
+        display.push_str("\n… Diff truncated for display.");
+    }
     Ok(display)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_desktop_operations_in_the_same_process_can_share_a_lease() {
+        let root = TempDir::new().unwrap();
+        let git = root.path().join(".git");
+        fs::create_dir(&git).unwrap();
+        let path = root.path().to_str().unwrap();
+        let first = desktop_lease(path).unwrap();
+        let second = desktop_lease(&format!("{path}/.")).unwrap();
+        let outside = fs::File::open(git.join("auto-git-agent.lock")).unwrap();
+        assert!(outside.try_lock().is_err());
+        drop(first);
+        assert!(outside.try_lock().is_err());
+        drop(second);
+        outside.try_lock().unwrap();
+        assert_eq!(desktop_lease(path).unwrap_err(), BUSY);
+    }
+
+    #[test]
+    fn retention_skips_unrelated_files_and_preserves_every_live_session() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let live = fs::File::create(root.join("0.live")).unwrap();
+        live.lock().unwrap();
+        fs::write(root.join("unrelated.json"), "{}").unwrap();
+        for n in 0..=25 {
+            let item = Record {
+                id: n.to_string(),
+                repo: "/project".into(),
+                state: "watching".into(),
+                summary: "test".into(),
+                only: vec![],
+                started_at: 0,
+                updated_at: n,
+                idle_seconds: 600,
+                preexisting: 0,
+                commits: 0,
+                head: "a".repeat(40),
+                latest_paths: vec![],
+            };
+            fs::write(
+                root.join(format!("{n}.json")),
+                serde_json::to_string(&item).unwrap(),
+            )
+            .unwrap();
+        }
+        prune(root);
+        let all = load(root).unwrap();
+        assert_eq!(all.len(), 1 + RECENT_LIMIT);
+        assert_eq!(all[0].state, "watching");
+        assert_eq!(all[1].id, "25");
+        assert_eq!(all.last().unwrap().id, "6");
+        assert!(root.join("unrelated.json").exists());
+    }
 }
