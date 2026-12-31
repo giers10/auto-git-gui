@@ -1,181 +1,172 @@
 # Auto-Git
 
-**Author:** Victor Giers
+Auto-Git turns file changes into local Git commits. Use the desktop app to monitor folders over time, or let a coding agent start a temporary watch for one task.
 
-> ⚠️ **This README.md has been automatically generated using AI and might contain hallucinations or inaccuracies. Please proceed with caution!**
+**New in 1.1.0** · [AI agent integration](#ai-agent-integration) · [Agent sessions](#review-agent-sessions)
 
-Auto-Git is a unique and interactive desktop application designed to help you manage your Git repositories with ease. It features a playful cat mascot that guides you through various Git operations, making the process more engaging and user-friendly.
+[Desktop app](#desktop-app) · [Build from source](#build-from-source) · [Earlier installers](#earlier-desktop-installers)
 
----
+## AI agent integration
 
-## Headless sessions for coding agents on Mac
+Codex and other coding agents can use the headless CLI, `auto-git-agent`, from a shell. The agent chooses the repository, paths and commit subject. Auto-Git watches those paths, groups nearby saves into commits and reports the resulting hashes as JSON. The CLI works without Ollama or a running desktop app. It leaves **Monitored Folders** unchanged.
 
-### See agent activity in the desktop app
+For example, an agent adding filename filters can watch `src/` and `tests/` while you edit `README.md`. Your README stays out of the commits. **Anyone's edits inside the watched paths can be committed**, including changes you make in another editor. Use a separate Git worktree if you need to edit the same files independently.
 
-Open **Auto-Git → Agent sessions** to see running watches. Select a worktree to see its task, watched paths, automatic commit count and latest hash. The agent saves a preview of its latest 20 commits, including hashes, times and up to three paths per commit. Browsing this preview works even with the worktree offline. Expand a commit to read its diff or load older commits on demand. These actions read the original repository and may prompt for macOS folder access. Earlier commits appear under **Before this session**.
+### Install the CLI on macOS
 
-**Recent sessions** keeps the last 20 ended sessions on this Mac, including idle timeouts and interruptions. The summaries, paths, times and Git hashes are stored separately from settings in `~/Library/Application Support/Auto-Git/agent-sessions`. Diffs are read from the local repo when opened. From a terminal, `~/.local/bin/auto-git-agent list` shows the same activity, even with the GUI closed.
+Get the `v1.1.0` source from [GitHub](https://github.com/giers10/auto-git-gui/tree/v1.1.0) or [Gitea](https://giers10.uber.space/giers10/auto-git-gui/src/tag/v1.1.0). Building requires Git, Node.js, npm, Rust 1.89 or newer, Cargo and the Xcode Command Line Tools.
 
-Watching a project from an agent leaves **Monitored Folders** unchanged. To keep watching a clean, unsaved project after the agent finishes, select it under **Recent sessions**, click **Monitor folder…** and confirm **Start monitoring**. Desktop monitoring applies to the whole folder and uses normal desktop settings. Previously paused folders stay paused.
+In the Auto-Git source directory, double-click **Install Agent.command** in Finder or run the following in Terminal.
 
-Only one watcher can own a Git worktree. If the desktop opens during an agent watch of an already enabled folder, it waits for the agent to finish, then watches future writes. It leaves out-of-scope edits alone during that handoff. If the desktop already owns a folder, the CLI reports `desktop`. Leave Git writes to that desktop watcher.
+```sh
+"./Install Agent.command"
+"$HOME/.local/bin/auto-git-agent" --help
+```
 
-### Run a headless session
+This builds and installs the CLI at `~/.local/bin/auto-git-agent`. The desktop app is a [separate build](#build-from-source). Unix builds also accept `auto-git --headless` with the same commands. The headless interface is unavailable on Windows.
 
-Double-click **Install Agent.command** to install or update `~/.local/bin/auto-git-agent`. Building requires Git, Node, Rust 1.89 or later and the macOS build tools. The installer leaves the desktop app and its saved folders alone.
+### Configure a coding agent
 
-Run one foreground watcher for the duration of a task. Use a project with an existing first commit. This example watches two paths in the current repository.
+The agent needs a shell that can keep a foreground process running while it edits. Auto-Git reads the first nonempty value of `AUTO_GIT_SESSION`, `CODEX_THREAD_ID` or `CODEX_SESSION_ID` to identify the owner. Codex can use its existing thread ID. For other clients, set a unique `AUTO_GIT_SESSION` per task and pass the same value to every shell for that task. Shells without any of these variables share the default owner `terminal`.
+
+You can add these instructions to your agent's project guide, such as `AGENTS.md`.
+
+```text
+Use ~/.local/bin/auto-git-agent for local commits during editing tasks.
+Run `~/.local/bin/auto-git-agent status "$(git rev-parse --show-toplevel)"`.
+Respect paused folders, desktop monitoring and other sessions' watches.
+If inactive, run watch on that root with one --only per task path and
+a short --message. Keep the process running. Wait for state "watching"
+before editing and leave staging and commits to Auto-Git while it runs.
+Check status after interruptions and before finishing. Stop only the watch
+you started, after confirming its id and owned=true. Check Git history
+and git status. Report the commit count, latest hash and uncommitted changes.
+```
+
+### Run a task
+
+**1. Check the target project.** Start in the project you want to edit. It needs a first commit, a checked-out branch and a configured Git identity.
 
 ```sh
 ag="$HOME/.local/bin/auto-git-agent"
 repo="$(git rev-parse --show-toplevel)"
 "$ag" status "$repo"
+```
+
+| JSON `state` | What the agent should do |
+| --- | --- |
+| `inactive` | Start a watch for this task. |
+| `watching` | Check `owned`, `id` and `only`. Leave another session's watch alone. |
+| `desktop` | The desktop app handles commits. Leave it in control. |
+| `paused` | Respect the saved pause. Leave monitoring off. |
+
+**2. Start the watch** when the state is `inactive`. In the same shell, select the files or directories for your task.
+
+```sh
 "$ag" watch "$repo" --only src --only tests --message "Add filename filters"
 ```
 
-Wait for the JSON event with state `watching` before editing. The agent can keep the foreground process in a command session and use a separate shell in the same thread for the following commands.
+Keep this process running in the foreground. **Wait for the first JSON line with `"state":"watching"` before editing.**
+
+After about 1.8 seconds without another file event, Auto-Git checks for eligible changes. Each commit uses the supplied subject and lists the changed paths in its body. The watcher writes a JSON line with `event` set to `commit`, the new `head` hash and the committed `paths`.
+
+**3. Check progress** in a second shell in the same project and agent session.
 
 ```sh
-~/.local/bin/auto-git-agent status "$PWD"
-~/.local/bin/auto-git-agent flush "$PWD"
-~/.local/bin/auto-git-agent stop "$PWD"
+ag="$HOME/.local/bin/auto-git-agent"
+repo="$(git rev-parse --show-toplevel)"
+"$ag" status "$repo"
 ```
 
-Run these commands at the repository root. `flush` saves eligible edits immediately. `stop` performs a final flush and exits. Check the exit status and `git status` for any remaining changes. Without a stop request, the watch expires after ten minutes without an automatic commit. Use `--idle SECONDS` from 1 through 3600 to change that timeout.
+For example, these fields from a `status` response show one automatic commit and one file excluded because it had changes before the watch began.
 
-- Repeat `--only` for individual files or directories relative to the repo root. Omitting it includes eligible changes throughout this repo. Changes from any editor within scope can be committed. Files dirty at startup stay excluded for the session. Keep local secrets and generated data in .gitignore.
-- Auto-Git groups nearby writes and commits them locally. Pass `--message` to set the subject. Headless sessions have no tray, scheduled rewrites, Ollama requests, remote operations or persistent enrollment. Normal Git hooks still run and can modify a commit.
-- One session owns a worktree at a time. Controls use `AUTO_GIT_SESSION`, then `CODEX_THREAD_ID`, then `CODEX_SESSION_ID`. Other clients can set a stable `AUTO_GIT_SESSION` in both shells. Interactive shells share a default owner. A status reply with `owned: false` identifies another session.
-- The watcher respects existing desktop monitoring and pauses. A staged index, detached HEAD, conflicting operation, unexpected branch change or ambiguous move stops automatic commits. Review the error and the working tree before trying again.
-- The same entry point is available as `auto-git --headless` in new Unix builds. Run `cargo test --locked --manifest-path src-tauri/Cargo.toml` for the desktop and headless tests.
+```json
+{"state":"watching","owned":true,"only":["src","tests"],"preexisting":1,"commits":1}
+```
 
-## Features
+The full response also includes the session `id`, repository path, task summary and latest `head`. To save pending changes immediately and keep watching, the owner can run `"$ag" flush "$repo"`.
 
-- **Interactive Cat Mascot**: A cute cat character that provides feedback and assistance during Git operations.  
-- **Intelligent Committing**: Set thresholds for automatic committing based on file changes or time intervals.  
-- **README Generation**: Automatically generate `README.md` files for your repositories using AI models.  
-- **Folder Management**: Easily add, remove, and select Git folders to monitor.  
-- **Commit History**: View commit history with detailed diffs and options to revert or checkout commits.  
-- **Push to Gitea**: Push your commits directly to a Gitea server with ease.  
-- **Customizable Settings**: Adjust various settings such as sky mode, autostart, and commit thresholds.  
+**4. Finish the task.** Only the owner should stop the watch. The `stop` command flushes eligible changes one last time and tells the foreground process to exit.
 
----
+```sh
+"$ag" stop "$repo"
+git status --short
+git log -1 --oneline
+```
 
-## Prerequisites
+Check for a successful exit and `"state":"stopped"`. Compare the final `head` with Git history and review any remaining edits. After ten minutes without an automatic commit, the watcher tries a final flush and expires if nothing was committed. Use `--idle SECONDS` (1–3600) to change the timeout.
 
-Before installing Auto-Git, ensure that both **Git** and **Ollama** are installed and available in your system’s PATH:
+### What gets committed
 
-1. **Git**  
-   - Download and install from [https://git-scm.com/downloads](https://git-scm.com/downloads)  
-   - Verify with:  
-      ```bash
-      git --version
-      ```
+- **Scope.** Repeat `--only` for literal, repository-relative paths. Directories include descendants. Omitting `--only` includes eligible changes throughout the worktree.
+- **Existing edits.** Files already modified or untracked at startup stay excluded for the entire session, even if edited again. Review pending changes before restarting an expired watch.
+- **Ignored files.** Git-ignored untracked files and common build, dependency and credential paths are skipped. Keep project-specific secrets and generated files in `.gitignore`.
+- **Git state.** Auto-Git refuses to commit over staged work, conflicts, a detached HEAD or an in-progress Git operation. An unexpected branch or HEAD change also stops the watch. On failure, check the exit code and the JSON error on standard error before restarting.
+- **Local commits.** Headless sessions run normal Git hooks. Auto-Git itself makes no Ollama requests, rewrites no history and never pushes during a headless session.
 
-2. **Ollama**  
-   - Download and install from [https://ollama.com](https://ollama.com)  
-   - Verify with:  
-      ```bash
-      ollama --version
-      ```
+### Review agent sessions
 
----
+In the Auto-Git 1.1.0 sidebar, look for **Agent sessions** above **Monitored Folders**. Select a project to see its task, watched paths, commit count and latest hash. Expand a commit to read its diff. **Before this session** separates older history from the agent's work.
 
-## Installation
+Expand **Recent sessions** to see the last 20 sessions that ended, including timeouts and interruptions. You can also list live and recent sessions with the app closed.
 
-Download the latest release for your platform:
+```sh
+"$HOME/.local/bin/auto-git-agent" list
+```
 
-- **macOS (arm64)**  
-  [Auto-Git 1.0.0 (macOS arm64).dmg](https://victorgiers.com/auto-git/Auto-Git-1.0.0-macOS-arm64.dmg)
+On macOS, session records live in `~/Library/Application Support/Auto-Git/agent-sessions`. Each includes a preview of up to 20 commits with hashes, times and up to three paths per commit. Previews work offline. Diffs and older history are loaded from the original repository and may require macOS folder access.
 
-- **Windows (x64)**  
-  [Auto-Git 1.0.0 (Setup Windows x64).exe](https://victorgiers.com/auto-git/Auto-Git-1.0.0-Setup-Windows-x64.exe)
+Only one watcher can own a worktree. If the desktop app opens while an agent owns an enabled folder, it waits for the agent to finish, then watches future writes. To keep monitoring a new project after a session ends, select the clean worktree under **Recent sessions**, click **Monitor folder…** and confirm **Start monitoring**. Desktop monitoring covers the whole folder.
 
-- **Windows (ARM64)**  
-  [Auto-Git 1.0.0 (Setup Windows ARM64).exe](https://victorgiers.com/auto-git/Auto-Git-1.0.0-Setup-Windows-ARM64.exe)
+## Desktop app
 
-*(Linux builds coming soon.)*
+Use [the 1.1.0 build](#build-from-source) to review agent activity or keep a project under continuous monitoring. You can browse agent sessions without adding any folders.
 
-1. Download the appropriate installer for your system.  
-2. Run the installer and follow the on-screen instructions.  
-3. Launch **Auto-Git** from your applications menu (macOS) or Start menu (Windows).  
-
----
-
-## Usage
-
-1. **Add a Folder**  
-   - Click on **“Add Folder”** to select and add a Git repository to Auto-Git.  
-2. **Monitor Folders**  
-   - Select a folder in the sidebar to monitor its changes and view commit history.  
-3. **Commit Changes**  
-   - Auto-Git will automatically commit changes when thresholds are reached, or you can manually commit with a custom message.  
-4. **Generate README**  
-   - Use the built-in AI integration to generate or update a `README.md` for any monitored repository.  
-5. **Push to Gitea**  
-   - Configure your Gitea API key in **Settings**, then push commits directly from Auto-Git.  
+- **Add Folder** enables monitoring immediately and can commit existing changes. For a folder without a Git repository, choose **Init Repo** to start its watcher.
+- **Monitored Folders** lets you pause or resume a folder, inspect commits and diffs, and navigate history. The cat in the window reacts to Git activity.
+- **Settings** controls the theme, autostart, tray behavior and thresholds for rewriting desktop commit messages.
+- **Generate README** and AI commit messages use [Ollama](https://ollama.com/). The desktop defaults are `qwen2.5-coder:32b` for README generation and `qwen2.5-coder:7b` for commit messages. You can change them in Settings.
+- **Push** uses a Gitea API token from Settings and targets `giers10.uber.space`. It can create a public repository there. Review your files before publishing.
 
 ### Git safety behavior
 
-- Headless monitoring excludes files that were already dirty when the session started. Desktop monitoring can pick up existing changes.
-- Monitoring commits only paths reported by filesystem events. It never stages the whole repository.
-- Build output and dependency folders such as `node_modules`, `dist-tauri`, and `src-tauri/target` are always excluded.
+- Desktop monitoring checks for existing changes at startup and when you resume a folder. During a watch, it stages the paths reported by filesystem events. Build output and dependency folders such as `node_modules`, `dist-tauri`, and `src-tauri/target` are excluded.
 - Auto-Git refuses to commit when the index already contains staged work or when Git is rebasing, merging, resolving conflicts, or using a detached HEAD.
-- Threshold- and timer-based commit-message rewrites rebuild commit objects directly without checkout, rebase, hooks, signing, or staging. Every rewritten and descendant commit is checked for identical tree, topology, metadata, and the expected message before the guarded branch compare-and-swap. They do not retain a duplicate history ref. The Reword button preference affects only that button, not scheduled rewrites.
+- Scheduled message rewrites create new commit IDs. Auto-Git rebuilds the affected commits and verifies their trees, parent relationships, metadata and expected messages before updating the branch. It keeps no backup branch. The **Reword** button preference applies only to manual rewording.
 - Commit history follows local branches, so **Jump Here** can navigate backward and forward while `HEAD` is detached. Jumping to a commit that is the unique tip of a local branch reattaches that branch.
-- Starting monitoring reconciles Git changes already present in the working tree, including changes made while monitoring was paused, and commits only those reported paths through the normal guarded monitoring pipeline.
-- Adding any folder immediately enables monitoring in the UI. Existing Git repositories start their watcher at once; non-repositories stay armed and attach the watcher automatically when **Init Repo** completes, without another Play click.
-- Automatic commit-message rewriting performs all Git safety checks before contacting Ollama, bounds diffs to the configured model context, requests an exact JSON schema, and stops after the first failed automatic attempt instead of retrying on each scheduler tick.
-- **Rewrite all** is shown whenever the current HEAD history contains paw-marked commits and rewrites all of them in one manually initiated model request and one transactional history update.
-- Every automatic candidate batch receives a persisted one-shot identifier before its model request. The same batch can never be sent automatically again, including after a failure or app restart.
-- Reword, paw retry, and Rewrite all run their Git preflight synchronously. Dirty, staged, and untracked working changes are preserved because message rewriting never touches the worktree or index. Conflicts, detached HEAD, and in-progress Git operations return an immediate UI error and start no model request.
-- Automatic stashing, forced checkout, rebase abort, and hard-reset recovery are not used by monitoring or commit-message rewriting.
-- Commit squashing is temporarily disabled until it uses an equivalently isolated transactional mechanism.
+- Automatic commit-message rewriting checks Git state before contacting Ollama. It limits diffs to the model context, requests structured JSON and records each batch to avoid retrying a failed request after an app restart.
+- **Rewrite all** processes the paw-marked commits in the current HEAD history in one model request and one history update. Reword, paw retry and Rewrite all preserve staged, unstaged and untracked changes. Conflicts, detached HEAD and in-progress Git operations block these actions before a model request.
+- Monitoring and message rewriting never automatically stash, force a checkout, abort a rebase or hard-reset the worktree. Commit squashing is disabled.
 
----
+## Build from source
 
-## Settings
+For the 1.1.0 desktop app, check out the `v1.1.0` tag and install Git, Node.js, npm, Rust, Cargo and the Tauri build prerequisites for your platform. Run the following in the Auto-Git source directory.
 
-- **Sky Mode**:  
-  Toggle between light and dynamic themes that adjust color to the current sky color in your area.  
-- **Autostart**:  
-  Enable or disable Auto-Git to start automatically on system boot.  
-- **Close to Tray**:  
-  Minimize Auto-Git to the system tray instead of closing it completely.  
-- **Intelligent Commit Thresholds**:  
-  Set file change or time-based thresholds for automatic commits.  
-- **AI Model Selection**:  
-  - Default for commit message inference: `qwen2.5-coder:7b`  
-  - Default for README generation: `qwen2.5-coder:32b`  
-- **Gitea API Key**:  
-  Enter your Gitea API token to push repositories online with one click.  
+```sh
+npm ci
+npm run dist
+```
 
----
+On macOS, use `npm run dist -- --bundles app` to build just the app. Packages appear under `src-tauri/target/release/bundle/`. To install the CLI separately, follow [Install the CLI on macOS](#install-the-cli-on-macos).
 
-## Build from Source
+### Development and tests
 
-If you want to build Auto-Git yourself, follow these steps:
+Run `./run.sh` on macOS or `npm start` after `npm ci` to start the Tauri development app. To isolate testing from your usual watch list, set `AUTO_GIT_DATA_DIR` to the same absolute scratch directory for the development app and test CLI. Use disposable repositories for automatic commits.
 
-1. Clone or download the repository to your local machine.  
-2. Install Node.js, npm, Rust, and the Tauri prerequisites for your operating system.  
-3. Open a terminal, navigate into the project folder, and run:  
-   ```bash
-   npm ci
-   ```  
-4. Run the app in development mode:  
-   ```bash
-   ./run.sh
-   ```  
-   The development script prepares dependencies and the local stylesheet. To isolate test repos and sessions from your normal watch list, set an absolute `AUTO_GIT_DATA_DIR` for both the development process and its test CLI. Use disposable repos when testing automatic commits.
+```sh
+npm ci
+npm run prepare:tauri-frontend
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+```
 
-5. Build the Tauri distributables (use `npm run dist -- --bundles app` for just the macOS app):
-   ```bash
-   npm run dist
-   ```  
-6. The output installers/packages will be located under `src-tauri/target/release/bundle/`.  
+### Earlier desktop installers
 
----
+These **1.0.0** packages predate agent sessions. Use the 1.1.0 source above for the new features.
+
+[macOS arm64](https://victorgiers.com/auto-git/Auto-Git-1.0.0-macOS-arm64.dmg) · [Windows x64](https://victorgiers.com/auto-git/Auto-Git-1.0.0-Setup-Windows-x64.exe) · [Windows ARM64](https://victorgiers.com/auto-git/Auto-Git-1.0.0-Setup-Windows-ARM64.exe)
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.  
+Auto-Git by Victor Giers is licensed under the MIT License.
+
+*README written with AI assistance.*
